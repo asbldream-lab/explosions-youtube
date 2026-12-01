@@ -7,7 +7,7 @@ const app = Application.currentApplication();
 app.includeStandardAdditions = true;
 
 const TITRE = 'Explosions YouTube';
-const VERSION = '3.2';
+const VERSION = '3.3';
 const JOURS = 30;            // vidéos publiées ces 30 derniers jours
 const SEUIL = 10;            // au moins 10 x les vues habituelles de la chaîne
 const VUES_MIN = 100000;     // minimum 100 000 vues
@@ -367,6 +367,13 @@ function videosDeMaListe(handles, depuis) {
   return ids;
 }
 
+const RYTHME = {};
+const NOM_MEDIA = /(^|[^\p{L}])(tv|télé|tele|television|télévision|radio|info|infos|news|journal|média|media|presse|actu|actualités|24)([^\p{L}]|$)/iu;
+const AUTRES_MEDIAS = /\bina\b|\bm6\b|\btf1\b|\barte\b|\brmc\b|canal\+|france ?[2-5]\b|france tv|france télévisions|la france insoumise|rassemblement national|assemblée nationale|sénat|élysée|gouvernement|france rugby|l'équipe|ouest-france|le parisien|libération|mediapart|le monde|huffpost|brut|konbini|loopsider|hugodécrypte/i;
+// Média = nom de média connu, mot de média dans le nom, ou au moins 2 vidéos par jour.
+function estMedia(f) {
+  return CHAINES_ACTU.test(f.chaine) || AUTRES_MEDIAS.test(f.chaine) || NOM_MEDIA.test(f.chaine) || (RYTHME[f.chaine_id] || 0) >= 2;
+}
 function vuesHabituelles(chaineIds) {
   const req = [];
   for (let i = 0; i < chaineIds.length; i += 50) req.push({ r: 'channels', p: { part: 'contentDetails', id: chaineIds.slice(i, i + 50).join(',') } });
@@ -375,7 +382,13 @@ function vuesHabituelles(chaineIds) {
   const cles = Object.keys(uploads);
   const listes = lot(cles.map(cid => ({ r: 'playlistItems', p: { part: 'contentDetails', playlistId: uploads[cid], maxResults: 50 } })));
   const parChaine = {};
-  cles.forEach((cid, i) => { parChaine[cid] = (listes[i].items || []).map(it => it.contentDetails.videoId); });
+  cles.forEach((cid, i) => {
+    const items = listes[i].items || [];
+    parChaine[cid] = items.map(it => it.contentDetails.videoId);
+    const dates = items.map(it => it.contentDetails.videoPublishedAt).filter(Boolean).sort();
+    const jours = dates.length > 1 ? Math.max(1, (new Date(dates[dates.length - 1]) - new Date(dates[0])) / 86400000) : 999;
+    RYTHME[cid] = dates.length / jours;   // vidéos publiées par jour
+  });
   const infos = {};
   details([].concat(...Object.values(parChaine))).forEach(v => { infos[v.id] = v; });
   const res = {};
@@ -438,13 +451,13 @@ function rapport(explosions, jour, mode, nomsCats) {
   const boutonsCats = nomsCats.map(c => `<button class="cat" data-c="${esc(c)}">${esc(c)} <i>${compte[c] || 0}</i></button>`).join('')
     + `<button class="cat" data-c="__autres">Autres <i>${sansCat}</i></button>`;
   const cartes = explosions.map(f => `
-<article class="carte" data-x="${f.x}" data-date="${f.publie}" data-source="${f.source}" data-fr="${f.francais ? 1 : 0}" data-cats="${esc(f.categories.length ? f.categories.join('|') : '__autres')}">
+<article class="carte" data-x="${f.x}" data-date="${f.publie}" data-source="${f.source}" data-fr="${f.francais ? 1 : 0}" data-media="${f.media ? 1 : 0}" data-cats="${esc(f.categories.length ? f.categories.join('|') : '__autres')}">
   <a class="mini" href="${f.lien}"><img src="https://i.ytimg.com/vi/${f.id}/mqdefault.jpg" alt=""><span class="x">x${f.x}</span></a>
   <div class="infos">
     <a class="titre" href="${f.lien}">${esc(f.titre_fr || f.titre)}</a>${f.titre_fr ? `<div class="orig">Traduit ${/^[aeiouéh]/i.test(f.langue || '') ? "de l'" : 'du '}${esc(f.langue)} · ${esc(f.titre)}</div>` : ''}
     <div class="meta"><b>${esc(f.chaine)}</b> · publiée le <b>${dateFr(f.publie)}</b></div>
     <div class="meta"><b>${nombre(f.vues)} vues</b> au lieu de ${nombre(f.vues_habituelles)} d'habitude · ${nombre(f.commentaires)} commentaires</div>
-    <div class="meta source">${f.source === 'liste' ? 'Chaîne de ta liste' : 'Trouvée par la recherche « ' + esc(f.trouvee_par) + ' »'}</div>
+    <div class="meta source">${f.media ? 'Média' : 'Chaîne YouTube'} · ${f.source === 'liste' ? 'Chaîne de ta liste' : 'Trouvée par la recherche « ' + esc(f.trouvee_par) + ' »'}</div>
     <div class="tags">${f.categories.map(c => `<span>${esc(c)}</span>`).join('')}</div>
     ${f.top_commentaires.length ? '<ul>' + f.top_commentaires.map(c => `<li${c.original ? ' title="' + esc(c.original) + '"' : ''}><b>${nombre(c.likes)} likes</b> ${esc(c.texte)}</li>`).join('') + '</ul>' : ''}
   </div>
@@ -487,18 +500,19 @@ li b{color:#3ea6ff;margin-right:6px}
 ${quotaTxt ? '<div class="quota">' + esc(quotaTxt) + '</div>' : ''}
 <div class="rang"><small>Trier</small><button class="tri on" data-tri="x">Les plus folles d'abord</button><button class="tri" data-tri="date">Les plus récentes d'abord</button></div>
 <div class="rang"><small>Sujets</small><button class="cat on" data-c="__tout">Tous <i>${explosions.length}</i></button>${boutonsCats}</div>
+<div class="rang"><small>Type</small><button class="ty on" data-t="tout">Tous <i>${explosions.length}</i></button><button class="ty" data-t="0">Chaînes YouTube <i>${explosions.filter(f => !f.media).length}</i></button><button class="ty" data-t="1">Médias <i>${explosions.filter(f => f.media).length}</i></button></div>
 <div class="rang"><small>Langue</small><button class="lg on" data-l="tout">Toutes <i>${explosions.length}</i></button><button class="lg" data-l="1">Français <i>${explosions.filter(f => f.francais).length}</i></button><button class="lg" data-l="0">Autres langues <i>${explosions.filter(f => !f.francais).length}</i></button></div>
 <div class="rang"><small>Source</small><button class="src on" data-s="tout">Tout</button><button class="src" data-s="liste">Ta liste de chaînes</button><button class="src" data-s="recherche">Recherche</button></div>
 </header>
 <main id="liste">${cartes || '<p class="vide">Aucune explosion cette fois.</p>'}<p class="vide" id="rien">Aucune vidéo avec ces filtres.</p></main>
 <script>
 const liste=document.getElementById('liste');
-let cats=new Set(), src='tout', lg='tout';
+let cats=new Set(), src='tout', lg='tout', ty='tout';
 function filtrer(){
   let n=0;
   liste.querySelectorAll('.carte').forEach(e=>{
     const c=e.dataset.cats.split('|');
-    const ok=(src==='tout'||e.dataset.source===src)&&(lg==='tout'||e.dataset.fr===lg)&&(!cats.size||c.some(x=>cats.has(x)));
+    const ok=(src==='tout'||e.dataset.source===src)&&(lg==='tout'||e.dataset.fr===lg)&&(ty==='tout'||e.dataset.media===ty)&&(!cats.size||c.some(x=>cats.has(x)));
     e.style.display=ok?'':'none'; if(ok)n++;
   });
   document.getElementById('nb').textContent=n;
@@ -515,6 +529,9 @@ document.querySelectorAll('.cat').forEach(b=>b.onclick=()=>{
   if(b===tout){cats.clear();document.querySelectorAll('.cat').forEach(x=>x.classList.remove('on'));tout.classList.add('on');}
   else{b.classList.toggle('on');b.classList.contains('on')?cats.add(b.dataset.c):cats.delete(b.dataset.c);tout.classList.toggle('on',!cats.size);}
   filtrer();
+});
+document.querySelectorAll('.ty').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.ty').forEach(x=>x.classList.remove('on'));b.classList.add('on');ty=b.dataset.t;filtrer();
 });
 document.querySelectorAll('.lg').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.lg').forEach(x=>x.classList.remove('on'));b.classList.add('on');lg=b.dataset.l;filtrer();
@@ -576,6 +593,7 @@ function chasse(complet) {
     f.x = Math.round(f.vues / med * 10) / 10;
     if (f.x >= SEUIL) explosions.push(f);
   });
+  explosions.forEach(f => { f.media = estMedia(f); });
   explosions.sort((a, b) => b.x - a.x);
   etape('Je récupère les meilleurs commentaires de ' + explosions.length + ' explosions', 88, 94, 3);
   ajouterCommentaires(explosions);
