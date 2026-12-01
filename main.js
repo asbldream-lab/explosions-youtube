@@ -7,10 +7,15 @@ const app = Application.currentApplication();
 app.includeStandardAdditions = true;
 
 const TITRE = 'Explosions YouTube';
-const VERSION = '4.0';
+const VERSION = '4.1';
 const JOURS = 30;            // vidéos publiées ces 30 derniers jours
 const SEUIL = 10;            // au moins 10 x les vues habituelles de la chaîne
 const VUES_MIN = 100000;     // minimum 100 000 vues
+// Chaînes d'info (au moins 3 vidéos par jour, ex. franceinfo, France 24, euronews) : traitées à part
+const INFO_PAR_JOUR = 3;     // à partir de combien de vidéos par jour une chaîne est une chaîne d'info
+const INFO_JOURS = 7;        // on regarde leur semaine
+const INFO_SEUIL = 3;        // une vidéo qui fait 3 fois leurs vues habituelles, c'est déjà une explosion pour elles
+const INFO_VUES_MIN = 10000;
 const MIN_VIDEOS = 5;        // il faut au moins 5 autres vidéos longues pour juger
 const HABITUDE_MIN = 1000;   // chaînes quasi vides = faux records
 const EN_MEME_TEMPS = 16;
@@ -100,6 +105,7 @@ const CHAINES_DEFAUT = `# Chaînes YouTube à surveiller (une par ligne, avec le
 @TheoMalini
 @Clemovitch
 @FRANCE24
+@euronewsfr
 @franceinfo
 @BFMTV
 @mediapart
@@ -370,7 +376,8 @@ function enFrancais(v) {
   return (texte.match(MOTS_FR) || []).length >= 2;
 }
 
-function videosDeMaListe(handles, depuis) {
+const INFO_VIDEOS = new Set();   // vidéos qui viennent d'une chaîne d'info
+function videosDeMaListe(handles, depuis, depuisInfo) {
   const c = cache();
   const hs = handles.map(h => (h.startsWith('@') ? h : '@' + h));
   const manquants = hs.filter(h => !c.uploads[h]);
@@ -378,19 +385,26 @@ function videosDeMaListe(handles, depuis) {
     if (d.items && d.items.length) c.uploads[manquants[i]] = d.items[0].contentDetails.relatedPlaylists.uploads;
   });
   sauverCache();
-  let enCours = hs.filter(h => c.uploads[h]).map(h => ({ pl: c.uploads[h], page: null }));
-  const ids = [];
+  const chaines = hs.filter(h => c.uploads[h]).map(h => ({ pl: c.uploads[h], page: null, items: [] }));
+  let enCours = chaines;
   for (let n = 0; n < 6 && enCours.length; n++) {
-    const rep = lot(enCours.map(c => ({ r: 'playlistItems', p: Object.assign({ part: 'contentDetails', playlistId: c.pl, maxResults: 50 }, c.page ? { pageToken: c.page } : {}) })));
+    const rep = lot(enCours.map(ch => ({ r: 'playlistItems', p: Object.assign({ part: 'contentDetails', playlistId: ch.pl, maxResults: 50 }, ch.page ? { pageToken: ch.page } : {}) })));
     const suite = [];
     rep.forEach((d, i) => {
-      const items = d.items || [];
-      const dates = items.map(it => it.contentDetails.videoPublishedAt || '');
-      items.forEach((it, k) => { if (dates[k] >= depuis) ids.push(it.contentDetails.videoId); });
-      if (d.nextPageToken && dates.length && dates.reduce((a, b) => (a < b ? a : b)) >= depuis) suite.push({ pl: enCours[i].pl, page: d.nextPageToken });
+      const ch = enCours[i];
+      (d.items || []).forEach(it => ch.items.push({ id: it.contentDetails.videoId, date: it.contentDetails.videoPublishedAt || '' }));
+      const dates = ch.items.map(x => x.date).filter(Boolean).sort();
+      const jours = dates.length > 1 ? Math.max(0.5, (new Date(dates[dates.length - 1]) - new Date(dates[0])) / 86400000) : 30;
+      ch.info = dates.length >= 10 && dates.length / jours >= INFO_PAR_JOUR;
+      const limite = ch.info ? depuisInfo : depuis;
+      if (d.nextPageToken && dates.length && dates[0] >= limite) { ch.page = d.nextPageToken; suite.push(ch); }
     });
     enCours = suite;
   }
+  const ids = [];
+  chaines.forEach(ch => ch.items.forEach(x => {
+    if (x.date >= (ch.info ? depuisInfo : depuis)) { ids.push(x.id); if (ch.info) INFO_VIDEOS.add(x.id); }
+  }));
   return ids;
 }
 
@@ -398,7 +412,7 @@ const RYTHME = {};
 // Cache sur le Mac : playlists des chaînes (pour toujours) et vues habituelles (3 jours)
 let CACHE = null;
 function cache() {
-  if (!CACHE) { try { CACHE = JSON.parse(lire(REGLAGES + '/cache.json') || '{}'); } catch (e) { CACHE = {}; } CACHE.uploads = CACHE.uploads || {}; CACHE.base = CACHE.base || {}; }
+  if (!CACHE) { try { CACHE = JSON.parse(lire(REGLAGES + '/cache.json') || '{}'); } catch (e) { CACHE = {}; } CACHE.uploads = CACHE.uploads || {}; CACHE.base2 = CACHE.base2 || {}; delete CACHE.base; }
   return CACHE;
 }
 function sauverCache() { if (CACHE) ecrire(REGLAGES + '/cache.json', JSON.stringify(CACHE)); }
@@ -414,7 +428,7 @@ function vuesHabituelles(chaineIds) {
   const res = {};
   const frais = Date.now() - CACHE_JOURS * 86400000;
   const aFaire = chaineIds.filter(cid => {
-    const b = c.base[cid];
+    const b = c.base2[cid];
     if (b && b.t > frais) { res[cid] = b.habit; RYTHME[cid] = b.rythme; return false; }
     return true;
   });
@@ -435,12 +449,12 @@ function vuesHabituelles(chaineIds) {
   const infos = {};
   details([].concat(...Object.values(parChaine))).forEach(v => { infos[v.id] = v; });
   cles.forEach(cid => {
-    res[cid] = parChaine[cid].map(id => infos[id]).filter(v => v && secondes((v.contentDetails || {}).duration) > 180)
-      .slice(0, 30).map(v => [v.id, +((v.statistics || {}).viewCount || 0)]);
-    c.base[cid] = { t: Date.now(), habit: res[cid], rythme: RYTHME[cid] };
+    res[cid] = parChaine[cid].map(id => infos[id]).filter(v => v && secondes((v.contentDetails || {}).duration) > 60)
+      .map(v => [v.id, +((v.statistics || {}).viewCount || 0), secondes(v.contentDetails.duration)]);
+    c.base2[cid] = { t: Date.now(), habit: res[cid], rythme: RYTHME[cid] };
   });
   // le cache ne garde que les chaînes vues ces 3 derniers jours
-  Object.keys(c.base).forEach(cid => { if (c.base[cid].t <= frais) delete c.base[cid]; });
+  Object.keys(c.base2).forEach(cid => { if (c.base2[cid].t <= frais) delete c.base2[cid]; });
   sauverCache();
   return res;
 }
@@ -491,114 +505,130 @@ function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').
 
 function rapport(explosions, jour, mode, nomsCats) {
   const quotaTxt = CLE ? texteQuota() : '';
-  const compte = {};
-  explosions.forEach(f => f.categories.forEach(c => { compte[c] = (compte[c] || 0) + 1; }));
-  const sansCat = explosions.filter(f => !f.categories.length).length;
-  const boutonsCats = nomsCats.map(c => `<button class="cat" data-c="${esc(c)}">${esc(c)} <i>${compte[c] || 0}</i></button>`).join('')
-    + `<button class="cat" data-c="__autres">Autres <i>${sansCat}</i></button>`;
-  const cartes = explosions.map(f => `
-<article class="carte" data-x="${f.x}" data-date="${f.publie}" data-source="${f.source}" data-fr="${f.francais ? 1 : 0}" data-media="${f.media ? 1 : 0}" data-cats="${esc(f.categories.length ? f.categories.join('|') : '__autres')}">
-  <a class="mini" href="${f.lien}"><img src="https://i.ytimg.com/vi/${f.id}/mqdefault.jpg" alt=""><span class="x">x${f.x}</span></a>
-  <div class="infos">
-    <a class="titre" href="${f.lien}">${esc(f.titre_fr || f.titre)}</a>${f.traduction_ratee ? '<div class="orig" style="color:#e6a23c">Traduction pas disponible pour le moment</div>' : ''}${f.titre_fr ? `<div class="orig">Traduit ${/^[aeiouéh]/i.test(f.langue || '') ? "de l'" : 'du '}${esc(f.langue)} · ${esc(f.titre)}</div>` : ''}
-    <div class="meta"><b>${esc(f.chaine)}</b> · publiée le <b>${dateFr(f.publie)}</b></div>
-    <div class="meta"><b>${nombre(f.vues)} vues</b> au lieu de ${nombre(f.vues_habituelles)} d'habitude · ${nombre(f.commentaires)} commentaires</div>
-    <div class="meta source">${f.media ? 'Média' : 'Chaîne YouTube'} · ${f.source === 'liste' ? 'Concurrents' : 'Random · ' + esc(f.trouvee_par)}</div>
-    <div class="tags">${f.categories.map(c => `<span>${esc(c)}</span>`).join('')}</div>
-    ${f.top_commentaires.length ? '<ul>' + f.top_commentaires.map(c => `<li${c.original ? ' title="' + esc(c.original) + '"' : ''}><b>${nombre(c.likes)} likes</b> ${esc(c.texte)}</li>`).join('') + '</ul>' : ''}
-  </div>
-</article>`).join('');
-  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Explosions YouTube du ${dateFr(jour)}</title>
+  const donnees = explosions.map(f => ({
+    id: f.id, t: f.titre_fr || f.titre, o: f.titre_fr ? f.titre : '', lg: f.langue || '', tr: !!f.traduction_ratee,
+    ch: f.chaine, d: f.publie, v: f.vues, h: f.vues_habituelles, c: f.commentaires, x: f.x, s: f.source, q: f.trouvee_par,
+    fr: !!f.francais, m: !!f.media, i: !!f.filinfo, cat: f.categories, dur: f.duree_s,
+    com: f.top_commentaires.map(c => ({ t: c.texte, l: c.likes, o: c.original || '' })),
+  }));
+  const json = JSON.stringify(donnees).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Explosions YouTube · ${dateFr(jour)}</title>
 <style>
-body{margin:0;font:15px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;background:#0f0f0f;color:#f1f1f1}
-header{position:sticky;top:0;background:#0f0f0f;padding:18px 28px 10px;border-bottom:1px solid #272727;z-index:2}
-h1{margin:0 0 4px;font-size:22px}
-.sous{color:#aaa;font-size:13px;margin-bottom:12px}
-.rang{margin-bottom:6px}
-.rang small{color:#888;font-size:12px;margin-right:8px;display:inline-block;width:70px}
-button{background:#272727;color:#f1f1f1;border:0;border-radius:16px;padding:6px 13px;margin:0 6px 6px 0;font-size:13px;cursor:pointer}
-button i{font-style:normal;color:#aaa;margin-left:3px}
-button.on{background:#f1f1f1;color:#0f0f0f}
-button.on i{color:#555}
-main{padding:20px 28px;max-width:1100px}
-.carte{display:flex;gap:18px;padding:16px 0;border-bottom:1px solid #222}
-.mini{position:relative;flex:0 0 320px}
-.mini img{width:320px;border-radius:10px;display:block;background:#222;min-height:180px}
-.x{position:absolute;left:8px;top:8px;background:#e62117;color:#fff;font-weight:800;font-size:18px;padding:2px 10px;border-radius:6px}
-.titre{color:#f1f1f1;font-weight:700;font-size:17px;text-decoration:none}
-.titre:hover{text-decoration:underline}
-.meta{color:#bbb;font-size:13px;margin-top:4px}
-.meta b{color:#f1f1f1}
-.source{color:#888}
-.orig{color:#888;font-size:12px;margin-top:2px}
-.quota{color:#8bd48b;font-size:13px;margin-bottom:10px}
-.tags{margin-top:6px}
-.tags span{display:inline-block;border:1px solid #3a3a3a;color:#ddd;border-radius:10px;padding:1px 8px;font-size:12px;margin:0 5px 4px 0}
-ul{margin:8px 0 0;padding:0;list-style:none}
-li{background:#1c1c1c;border-radius:8px;padding:7px 10px;margin-bottom:6px;font-size:13px;color:#ddd}
-li b{color:#3ea6ff;margin-right:6px}
-.vide{color:#aaa;padding:40px 0}
-#rien{display:none}
+:root{--fond:#0b0b0d;--carte:#141417;--bord:#24242a;--texte:#ececf1;--doux:#9a9aa6;--rouge:#ff3b30;--bleu:#4c8dff;--vert:#34c759}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fond);color:var(--texte);font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}
+header{position:sticky;top:0;z-index:5;background:rgba(11,11,13,.92);backdrop-filter:blur(14px);border-bottom:1px solid var(--bord)}
+.haut{display:flex;align-items:center;gap:14px;padding:16px 28px 0}
+.logo{width:30px;height:30px;border-radius:7px;background:var(--rouge);color:#fff;font-weight:800;display:grid;place-items:center;font-size:17px}
+.haut h1{font-size:18px;margin:0;font-weight:700;letter-spacing:-.2px}
+.haut .info{margin-left:auto;color:var(--doux);font-size:12px;text-align:right}
+.haut .info b{color:var(--vert);font-weight:600}
+.onglets{display:flex;gap:26px;padding:0 28px;margin-top:12px}
+.onglet{background:none;border:0;color:var(--doux);font:600 14px/1 inherit;padding:12px 0;border-bottom:2px solid transparent;cursor:pointer}
+.onglet.on{color:var(--texte);border-color:var(--rouge)}
+.onglet span{color:var(--doux);font-weight:500;margin-left:6px}
+.filtres{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;padding:14px 28px 16px}
+.filtre label{display:block;font-size:10.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--doux);margin:0 0 5px 2px}
+select{appearance:none;-webkit-appearance:none;background:var(--carte) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%239a9aa6' stroke-width='1.6' fill='none'/%3E%3C/svg%3E") no-repeat right 12px center;
+  color:var(--texte);border:1px solid var(--bord);border-radius:8px;padding:8px 32px 8px 12px;font:14px inherit;min-width:150px;cursor:pointer}
+select:hover{border-color:#3a3a44}select:focus{outline:none;border-color:var(--bleu)}
+.compte{margin-left:auto;color:var(--doux);font-size:13px;padding-bottom:9px}
+.compte b{color:var(--texte);font-size:15px}
+main{padding:22px 28px 60px;display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:22px}
+.carte{background:var(--carte);border:1px solid var(--bord);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;transition:border-color .15s}
+.carte:hover{border-color:#3a3a44}
+.mini{position:relative;display:block;aspect-ratio:16/9;background:#1c1c20}
+.mini img{width:100%;height:100%;object-fit:cover;display:block}
+.x{position:absolute;left:10px;top:10px;background:var(--rouge);color:#fff;font-weight:800;font-size:16px;padding:3px 9px;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.4)}
+.duree{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.8);color:#fff;font-size:12px;font-weight:600;padding:1px 6px;border-radius:4px}
+.corps{padding:14px 16px 16px;display:flex;flex-direction:column;gap:8px;flex:1}
+.titre{color:var(--texte);font-weight:650;font-size:15.5px;line-height:1.35;text-decoration:none;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.titre:hover{color:#fff;text-decoration:underline}
+.orig{color:var(--doux);font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.orig.rate{color:#ffb340}
+.chaine{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--doux)}
+.chaine b{color:var(--texte);font-weight:600}
+.etiq{font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;background:#22222a;color:#c9c9d3}
+.etiq.media{background:#1d2a44;color:#8fb4ff}.etiq.yt{background:#3a1a1a;color:#ff8a80}.etiq.info{background:#2c2410;color:#ffcf66}
+.chiffres{display:flex;gap:16px;font-size:13px;color:var(--doux)}
+.chiffres b{color:var(--texte)}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:11.5px;color:#c9c9d3;border:1px solid var(--bord);border-radius:4px;padding:1px 7px}
+.src{font-size:12px;color:#6f6f7a}
+details{border-top:1px solid var(--bord);margin-top:auto;padding-top:10px}
+summary{cursor:pointer;color:var(--doux);font-size:12.5px;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:before{content:"▸ ";}details[open] summary:before{content:"▾ "}
+.com{background:#1b1b20;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px;color:#d6d6de}
+.com b{color:var(--bleu);margin-right:6px;font-weight:600}
+.vide{grid-column:1/-1;color:var(--doux);text-align:center;padding:70px 0;font-size:15px}
+.aide{grid-column:1/-1;color:var(--doux);font-size:13px;background:#16161a;border:1px solid var(--bord);border-radius:10px;padding:12px 16px}
 </style></head><body>
 <header>
-<h1>Explosions YouTube · <span id="nb">${explosions.length}</span> vidéos</h1>
-<div class="sous">Le ${dateFr(jour)} · vidéos des ${JOURS} derniers jours · au moins ${nombre(VUES_MIN)} vues et x${SEUIL} les vues habituelles de la chaîne · ${mode}</div>
-${quotaTxt ? '<div class="quota">' + esc(quotaTxt) + '</div>' : ''}
-<div class="rang"><small>Trier</small><button class="tri on" data-tri="x">Les plus folles d'abord</button><button class="tri" data-tri="date">Les plus récentes d'abord</button></div>
-<div class="rang"><small>Sujets</small><button class="cat on" data-c="__tout">Tous <i>${explosions.length}</i></button>${boutonsCats}</div>
-<div class="rang"><small>Explosion</small>${[10, 20, 50, 100].map((m, i) => `<button class="mx${i ? '' : ' on'}" data-m="${m}">x${m} et plus <i>${explosions.filter(f => f.x >= m).length}</i></button>`).join('')}</div>
-<div class="rang"><small>Type</small><button class="ty on" data-t="tout">Tous <i>${explosions.length}</i></button><button class="ty" data-t="0">Chaînes YouTube <i>${explosions.filter(f => !f.media).length}</i></button><button class="ty" data-t="1">Médias <i>${explosions.filter(f => f.media).length}</i></button></div>
-<div class="rang"><small>Langue</small><button class="lg on" data-l="tout">Toutes <i>${explosions.length}</i></button><button class="lg" data-l="1">Français <i>${explosions.filter(f => f.francais).length}</i></button><button class="lg" data-l="0">Autres langues <i>${explosions.filter(f => !f.francais).length}</i></button></div>
-<div class="rang"><small>Liste</small><button class="src on" data-s="tout">Les deux <i>${explosions.length}</i></button><button class="src" data-s="liste">Concurrents <i>${explosions.filter(f => f.source === 'liste').length}</i></button><button class="src" data-s="recherche">Random <i>${explosions.filter(f => f.source === 'recherche').length}</i></button></div>
+  <div class="haut"><div class="logo">Y</div><h1>Explosions YouTube</h1>
+    <div class="info">${dateFr(jour)} · ${esc(mode)}<br>${quotaTxt ? '<b>' + esc(quotaTxt) + '</b>' : ''}</div></div>
+  <div class="onglets">
+    <button class="onglet on" data-o="0">Explosions<span id="n0"></span></button>
+    <button class="onglet" data-o="1">Chaînes d'info · ${INFO_JOURS} jours<span id="n1"></span></button>
+  </div>
+  <div class="filtres">
+    <div class="filtre"><label>Trier par</label><select id="tri"><option value="x">Les plus fortes explosions</option><option value="d">Les plus récentes</option><option value="v">Le plus de vues</option></select></div>
+    <div class="filtre"><label>Explosion</label><select id="mx"></select></div>
+    <div class="filtre"><label>Sujet</label><select id="cat"><option value="">Tous les sujets</option>${nomsCats.map(c => `<option>${esc(c)}</option>`).join('')}<option value="__autres">Autres</option></select></div>
+    <div class="filtre" id="f-type"><label>Type de chaîne</label><select id="ty"><option value="">Toutes</option><option value="0">Chaînes YouTube</option><option value="1">Médias</option></select></div>
+    <div class="filtre"><label>Liste</label><select id="src"><option value="">Concurrents + Random</option><option value="liste">Concurrents</option><option value="recherche">Random</option></select></div>
+    <div class="filtre"><label>Langue d'origine</label><select id="lg"><option value="">Toutes</option><option value="1">Français</option><option value="0">Traduites</option></select></div>
+    <div class="compte"><b id="nb">0</b> vidéos</div>
+  </div>
 </header>
-<main id="liste">${cartes || '<p class="vide">Aucune explosion cette fois.</p>'}<p class="vide" id="rien">Aucune vidéo avec ces filtres.</p></main>
+<main id="liste"></main>
 <script>
-const liste=document.getElementById('liste');
-let cats=new Set(), src='tout', lg='tout', ty='tout', mx=10;
-function filtrer(){
-  let n=0;
-  liste.querySelectorAll('.carte').forEach(e=>{
-    const c=e.dataset.cats.split('|');
-    const ok=(src==='tout'||e.dataset.source===src)&&(lg==='tout'||e.dataset.fr===lg)&&(ty==='tout'||e.dataset.media===ty)&&(+e.dataset.x>=mx)&&(!cats.size||c.some(x=>cats.has(x)));
-    e.style.display=ok?'':'none'; if(ok)n++;
-  });
-  document.getElementById('nb').textContent=n;
-  document.getElementById('rien').style.display=n?'none':'block';
+const D=${json};
+const MOIS=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+const $=s=>document.querySelector(s);
+let onglet=0;
+function court(n){return n>=1e6?(n/1e6).toFixed(n>=1e7?0:1).replace('.',',')+' M':n>=1e3?Math.round(n/1e3)+' k':String(n)}
+function date(iso){const[a,m,j]=iso.slice(0,10).split('-');return (+j)+' '+MOIS[+m-1]}
+function duree(s){const m=Math.floor(s/60),h=Math.floor(m/60);return h?h+':'+String(m%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0'):m+':'+String(s%60).padStart(2,'0')}
+function e(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function carte(f){
+  return '<article class="carte"><a class="mini" href="https://www.youtube.com/watch?v='+f.id+'" target="_blank"><img loading="lazy" src="https://i.ytimg.com/vi/'+f.id+'/mqdefault.jpg" alt=""><span class="x">x'+String(f.x).replace('.',',')+'</span><span class="duree">'+duree(f.dur)+'</span></a>'
+   +'<div class="corps"><a class="titre" href="https://www.youtube.com/watch?v='+f.id+'" target="_blank">'+e(f.t)+'</a>'
+   +(f.tr?'<div class="orig rate">Traduction pas disponible pour le moment</div>':'')
+   +(f.o?'<div class="orig">Traduit '+(/^[aeiouéh]/i.test(f.lg)?"de l'":'du ')+e(f.lg)+' · '+e(f.o)+'</div>':'')
+   +'<div class="chaine"><b>'+e(f.ch)+'</b><span class="etiq '+(f.i?'info':f.m?'media':'yt')+'">'+(f.i?"Chaîne d'info":f.m?'Média':'Chaîne YouTube')+'</span></div>'
+   +'<div class="chiffres"><span><b>'+court(f.v)+'</b> vues</span><span>d\\'habitude <b>'+court(f.h)+'</b></span><span>'+date(f.d)+'</span></div>'
+   +(f.cat.length?'<div class="tags">'+f.cat.map(c=>'<span class="tag">'+e(c)+'</span>').join('')+'</div>':'')
+   +'<div class="src">'+(f.s==='liste'?'Concurrents':'Random · '+e(f.q))+'</div>'
+   +(f.com.length?'<details><summary>'+f.com.length+' meilleurs commentaires · '+court(f.c)+' au total</summary>'+f.com.map(c=>'<div class="com"'+(c.o?' title="'+e(c.o)+'"':'')+'><b>'+court(c.l)+' ♥</b>'+e(c.t)+'</div>').join('')+'</details>':'')
+   +'</div></article>';
 }
-document.querySelectorAll('.tri').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('.tri').forEach(x=>x.classList.remove('on'));b.classList.add('on');
-  const c=[...liste.querySelectorAll('.carte')];
-  c.sort((a,z)=>b.dataset.tri==='x'?z.dataset.x-a.dataset.x:z.dataset.date.localeCompare(a.dataset.date));
-  c.forEach(e=>liste.insertBefore(e,document.getElementById('rien')));
-});
-document.querySelectorAll('.cat').forEach(b=>b.onclick=()=>{
-  const tout=document.querySelector('.cat[data-c="__tout"]');
-  if(b===tout){cats.clear();document.querySelectorAll('.cat').forEach(x=>x.classList.remove('on'));tout.classList.add('on');}
-  else{b.classList.toggle('on');b.classList.contains('on')?cats.add(b.dataset.c):cats.delete(b.dataset.c);tout.classList.toggle('on',!cats.size);}
-  filtrer();
-});
-document.querySelectorAll('.mx').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('.mx').forEach(x=>x.classList.remove('on'));b.classList.add('on');mx=+b.dataset.m;filtrer();
-});
-document.querySelectorAll('.ty').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('.ty').forEach(x=>x.classList.remove('on'));b.classList.add('on');ty=b.dataset.t;filtrer();
-});
-document.querySelectorAll('.lg').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('.lg').forEach(x=>x.classList.remove('on'));b.classList.add('on');lg=b.dataset.l;filtrer();
-});
-document.querySelectorAll('.src').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('.src').forEach(x=>x.classList.remove('on'));b.classList.add('on');src=b.dataset.s;filtrer();
-});
+function seuils(){return onglet?[3,5,10,20]:[10,20,50,100]}
+function remplirSeuils(){const v=seuils();$('#mx').innerHTML=v.map(m=>'<option value="'+m+'">x'+m+' et plus</option>').join('')}
+function afficher(){
+  const mx=+$('#mx').value, cat=$('#cat').value, ty=$('#ty').value, src=$('#src').value, lg=$('#lg').value, tri=$('#tri').value;
+  let l=D.filter(f=>(onglet?f.i:!f.i)&&f.x>=mx&&(!cat||(cat==='__autres'?!f.cat.length:f.cat.includes(cat)))&&(!ty||String(+f.m)===ty)&&(!src||f.s===src)&&(!lg||String(+f.fr)===lg));
+  l.sort((a,b)=>tri==='d'?b.d.localeCompare(a.d):tri==='v'?b.v-a.v:b.x-a.x);
+  $('#nb').textContent=l.length;
+  $('#liste').innerHTML=(onglet?'<div class="aide">Ces chaînes publient plusieurs vidéos par jour : on regarde leur dernière semaine et on garde les vidéos qui ont fait au moins 3 fois leurs vues habituelles.</div>':'')
+    +(l.length?l.map(carte).join(''):'<div class="vide">Aucune vidéo avec ces filtres.</div>');
+}
+function compter(){$('#n0').textContent=D.filter(f=>!f.i).length;$('#n1').textContent=D.filter(f=>f.i).length}
+document.querySelectorAll('.onglet').forEach(b=>b.onclick=()=>{document.querySelectorAll('.onglet').forEach(x=>x.classList.remove('on'));b.classList.add('on');onglet=+b.dataset.o;$('#f-type').style.display=onglet?'none':'';if(onglet)$('#ty').value='';remplirSeuils();afficher()});
+['#tri','#mx','#cat','#ty','#src','#lg'].forEach(s=>$(s).onchange=afficher);
+remplirSeuils();compter();afficher();
 </script></body></html>`;
 }
 
 // ---------- la recherche (en arrière-plan) ----------
 function chasse(complet) {
   const depuis = new Date(Date.now() - JOURS * 86400000).toISOString().slice(0, 19) + 'Z';
+  const depuisInfo = new Date(Date.now() - INFO_JOURS * 86400000).toISOString().slice(0, 19) + 'Z';
   const trouveePar = {};
   const handles = lignes(lire(DOSSIER + '/chaines.txt'));
   etape('Je regarde les vidéos du mois de tes ' + handles.length + ' chaînes', 3, complet ? 25 : 40, 10);
-  const deMaListe = new Set(videosDeMaListe(handles, depuis));
+  const deMaListe = new Set(videosDeMaListe(handles, depuis, depuisInfo));
   deMaListe.forEach(id => { trouveePar[id] = 'liste'; });
   let ids = [...deMaListe];
 
@@ -631,7 +661,9 @@ function chasse(complet) {
     const direct = v.snippet.liveBroadcastContent === 'live' || DIRECT.test(v.snippet.title) || /🔴|مباشر/.test(v.snippet.title);
     const debutDesc = (v.snippet.description || '').split('\n')[0].slice(0, 120);
     if (direct || CATS_EXCLUES.includes(v.snippet.categoryId) || EMISSION_DATEE.test(v.snippet.title) || EMISSION_DATEE.test(debutDesc)) return;
-    if (f.duree_s <= 180 || f.vues < VUES_MIN || f.publie < depuis) return;
+    f.filinfo = INFO_VIDEOS.has(f.id);
+    if (f.filinfo) { if (f.duree_s <= 60 || f.vues < INFO_VUES_MIN || f.publie < depuisInfo) return; }
+    else if (f.duree_s <= 180 || f.vues < VUES_MIN || f.publie < depuis) return;
     if (!deMaListe.has(f.id) && !enFrancais(v)) return;
     f.source = deMaListe.has(f.id) ? 'liste' : 'recherche';
     f.trouvee_par = trouveePar[f.id] || '';
@@ -643,15 +675,15 @@ function chasse(complet) {
   const habit = vuesHabituelles([...new Set(candidates.map(f => f.chaine_id))]);
   const explosions = [];
   candidates.forEach(f => {
-    const autres = (habit[f.chaine_id] || []).filter(([id]) => id !== f.id).map(([, v]) => v);
+    const autres = (habit[f.chaine_id] || []).filter(([id, , d]) => id !== f.id && d > (f.filinfo ? 60 : 180)).slice(0, f.filinfo ? 50 : 30).map(([, v]) => v);
     if (autres.length < MIN_VIDEOS) return;
     const med = mediane(autres) || 1;
     if (med < HABITUDE_MIN) return;
     f.vues_habituelles = Math.round(med);
     f.x = Math.round(f.vues / med * 10) / 10;
-    if (f.x >= SEUIL) explosions.push(f);
+    if (f.x >= (f.filinfo ? INFO_SEUIL : SEUIL)) explosions.push(f);
   });
-  explosions.forEach(f => { f.media = estMedia(f); });
+  explosions.forEach(f => { f.media = f.filinfo || estMedia(f); });
   explosions.sort((a, b) => b.x - a.x);
   etape('Je récupère les meilleurs commentaires de ' + explosions.length + ' explosions', 88, 94, 3);
   ajouterCommentaires(explosions);
@@ -705,6 +737,11 @@ function accueil(script) {
   if (lire(DOSSIER + '/mots_cles.txt') === null) ecrire(DOSSIER + '/mots_cles.txt', MOTS_DEFAUT);
   if (lire(DOSSIER + '/chaines.txt') === null) ecrire(DOSSIER + '/chaines.txt', CHAINES_DEFAUT);
   if (lire(DOSSIER + '/categories.txt') === null) ecrire(DOSSIER + '/categories.txt', CATEGORIES_DEFAUT);
+  if (lire(REGLAGES + '/ajout-euronews') === null) {   // ajout demandé le 1er décembre, une seule fois
+    const ch = lire(DOSSIER + '/chaines.txt') || '';
+    if (!/@euronewsfr/i.test(ch)) ecrire(DOSSIER + '/chaines.txt', ch.replace(/\s*$/, '') + '\n@euronewsfr\n');
+    ecrire(REGLAGES + '/ajout-euronews', 'ok');
+  }
   app.activate();
   try {
     const enCours = lire(REGLAGES + '/en-cours');
