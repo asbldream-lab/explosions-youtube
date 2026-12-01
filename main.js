@@ -7,7 +7,7 @@ const app = Application.currentApplication();
 app.includeStandardAdditions = true;
 
 const TITRE = 'Explosions YouTube';
-const VERSION = '3.1';
+const VERSION = '3.2';
 const JOURS = 30;            // vidéos publiées ces 30 derniers jours
 const SEUIL = 10;            // au moins 10 x les vues habituelles de la chaîne
 const VUES_MIN = 100000;     // minimum 100 000 vues
@@ -667,7 +667,8 @@ function accueil(script) {
     }
     const mode = choix === 'Recherche complète' ? 'complet' : 'liste';
     DEBUT = Date.now(); ETAPES = []; etape('Je démarre', 0, 3, 2); pageProgression();
-    app.doShellScript('/usr/bin/osascript -l JavaScript ' + shq(script) + ' travail ' + mode + ' > /dev/null 2>&1 &');
+    // Lance la recherche complètement détachée : sans ça, le programme attend la fin et le Mac le croit planté.
+    app.doShellScript('(/usr/bin/env -u __CFBundleIdentifier /usr/bin/nohup /usr/bin/osascript -l JavaScript ' + shq(script) + ' travail ' + mode + ' </dev/null >/dev/null 2>&1 &) ; true');
     app.doShellScript('open ' + shq(DOSSIER + '/en-cours.html'));
     
   } catch (e) {
