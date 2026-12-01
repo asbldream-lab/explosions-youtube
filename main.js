@@ -7,7 +7,7 @@ const app = Application.currentApplication();
 app.includeStandardAdditions = true;
 
 const TITRE = 'Explosions YouTube';
-const VERSION = '3.0';
+const VERSION = '3.1';
 const JOURS = 30;            // vidéos publiées ces 30 derniers jours
 const SEUIL = 10;            // au moins 10 x les vues habituelles de la chaîne
 const VUES_MIN = 100000;     // minimum 100 000 vues
@@ -151,21 +151,38 @@ let ETAPES = [];       // [{texte, fait}]
 let DEBUT = Date.now();
 let PROGRESSION = false;   // true seulement dans la recherche en arrière-plan
 
+function pourcentage(fin) {
+  if (fin) return 100;
+  const e = ETAPES[ETAPES.length - 1];
+  if (!e) return 0;
+  const passe = (Date.now() - e.debut) / 1000;
+  return Math.round(e.de + (e.a - e.de) * Math.min(0.95, passe / (e.duree || 5)));
+}
 function pageProgression(fin, erreur) {
   const secondes = Math.round((Date.now() - DEBUT) / 1000);
+  const pct = pourcentage(fin);
   const etapes = ETAPES.map((e, i) => `<li class="${e.fait ? 'ok' : (i === ETAPES.length - 1 && !erreur ? 'enc' : '')}">${e.fait ? '✓' : (i === ETAPES.length - 1 && !erreur ? '…' : '·')} ${esc(e.texte)}</li>`).join('');
-  const rafraichir = fin ? `<meta http-equiv="refresh" content="0;url=${encodeURI(fin)}">` : (erreur ? '' : '<meta http-equiv="refresh" content="2">');
-  ecrire(DOSSIER + '/en-cours.html', `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">${rafraichir}<title>Explosions YouTube · recherche en cours</title>
-<style>body{margin:0;padding:40px;font:17px/1.5 -apple-system,sans-serif;background:#0f0f0f;color:#f1f1f1}h1{font-size:24px}ul{list-style:none;padding:0}li{padding:6px 0;color:#888}li.ok{color:#8bd48b}li.enc{color:#fff;font-weight:600}.n{color:#aaa;font-size:14px}.err{background:#3a1212;border:1px solid #e62117;border-radius:10px;padding:16px;white-space:pre-wrap;margin-top:20px}</style></head><body>
-<h1>${erreur ? 'La recherche s\'est arrêtée' : (fin ? 'Terminé' : 'Recherche en cours…')}</h1><ul>${etapes}</ul>
-<p class="n">${nombre(nbRequetes)} questions posées à YouTube · ${Math.floor(secondes / 60)} min ${secondes % 60} s</p>
-<p class="n" style="color:#8bd48b">${esc(texteQuota())}</p>
+  const rafraichir = fin ? `<meta http-equiv="refresh" content="1;url=${encodeURI(fin)}">` : (erreur ? '' : '<meta http-equiv="refresh" content="1">');
+  ecrire(DOSSIER + '/en-cours.html', `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">${rafraichir}<title>${erreur ? 'Arrêt' : pct + ' %'} · Explosions YouTube</title>
+<style>body{margin:0;padding:48px;font:17px/1.5 -apple-system,sans-serif;background:#0f0f0f;color:#f1f1f1;max-width:760px}h1{font-size:26px;margin:0 0 18px}
+.barre{height:22px;background:#272727;border-radius:11px;overflow:hidden}.plein{height:100%;width:${pct}%;background:${erreur ? '#e62117' : '#3ea6ff'};border-radius:11px}
+.pct{font-size:44px;font-weight:800;margin:14px 0 4px}ul{list-style:none;padding:0;margin-top:22px}li{padding:5px 0;color:#777}li.ok{color:#8bd48b}li.enc{color:#fff;font-weight:600}
+.n{color:#aaa;font-size:14px}.err{background:#3a1212;border:1px solid #e62117;border-radius:10px;padding:16px;white-space:pre-wrap;margin-top:20px}</style></head><body>
+<h1>${erreur ? 'La recherche s\'est arrêtée' : (fin ? 'Terminé, j\'ouvre les résultats…' : 'Recherche en cours')}</h1>
+<div class="barre"><div class="plein"></div></div>
+<div class="pct">${pct} %</div>
+<p class="n">${Math.floor(secondes / 60)} min ${String(secondes % 60).padStart(2, '0')} s · ${nombre(nbRequetes)} questions posées à YouTube</p>
+<ul>${etapes}</ul>
+<p class="n" style="color:#8bd48b">${CLE ? esc(texteQuota()) : ''}</p>
 ${erreur ? '<div class="err">' + esc(erreur) + '</div>' : '<p class="n">Cette page se met à jour toute seule. Tu peux continuer à utiliser ton Mac.</p>'}
+${!fin && !erreur ? `<script>(function(){const e=${JSON.stringify((({de,a,duree,debut})=>({de,a,duree,debut}))(ETAPES[ETAPES.length - 1] || {de:0,a:0,duree:5,debut:Date.now()}))};function maj(){const p=Math.round(e.de+(e.a-e.de)*Math.min(0.95,(Date.now()-e.debut)/1000/(e.duree||5)));document.querySelector('.plein').style.width=p+'%';document.querySelector('.pct').textContent=p+' %';document.title=p+' % · Explosions YouTube';}maj();setInterval(maj,250);})();</script>` : ''}
 </body></html>`);
+  ecrire(REGLAGES + '/en-cours', String(Date.now()));   // signe de vie de la recherche
 }
-function etape(texte) {
+// texte, pourcentage de départ, pourcentage d'arrivée, durée estimée en secondes
+function etape(texte, de, a, duree) {
   ETAPES.forEach(e => { e.fait = true; });
-  ETAPES.push({ texte, fait: false });
+  ETAPES.push({ texte, fait: false, de: de || 0, a: a || de || 0, duree: duree || 5, debut: Date.now() });
   if (PROGRESSION) pageProgression();
 }
 
@@ -513,14 +530,14 @@ function chasse(complet) {
   const depuis = new Date(Date.now() - JOURS * 86400000).toISOString().slice(0, 19) + 'Z';
   const trouveePar = {};
   const handles = lignes(lire(DOSSIER + '/chaines.txt'));
-  etape('Je regarde les vidéos du mois de tes ' + handles.length + ' chaînes');
+  etape('Je regarde les vidéos du mois de tes ' + handles.length + ' chaînes', 3, complet ? 25 : 40, 10);
   const deMaListe = new Set(videosDeMaListe(handles, depuis));
   deMaListe.forEach(id => { trouveePar[id] = 'liste'; });
   let ids = [...deMaListe];
 
   if (complet) {
     const mots = lignes(lire(DOSSIER + '/mots_cles.txt'));
-    etape('Je cherche sur tout YouTube avec tes ' + mots.length + ' mots-clés');
+    etape('Je cherche sur tout YouTube avec tes ' + mots.length + ' mots-clés', 25, 45, 8);
     const rep = lot(mots.map(m => ({ r: 'search', p: { part: 'id', q: m, type: 'video', regionCode: 'FR', relevanceLanguage: 'fr', publishedAfter: depuis, order: 'viewCount', maxResults: 50 } })));
     rep.forEach((d, i) => (d.items || []).forEach(it => { ids.push(it.id.videoId); if (!trouveePar[it.id.videoId]) trouveePar[it.id.videoId] = mots[i]; }));
     let page = null;
@@ -532,7 +549,7 @@ function chasse(complet) {
     }
   }
 
-  etape('Je garde les vidéos à plus de ' + nombre(VUES_MIN) + ' vues (' + nombre(new Set(ids).size) + ' vidéos à vérifier)');
+  etape('Je garde les vidéos à plus de ' + nombre(VUES_MIN) + ' vues (' + nombre(new Set(ids).size) + ' vidéos à vérifier)', complet ? 45 : 40, 60, 8);
   const candidates = [];
   details(ids).forEach(v => {
     const f = fiche(v);
@@ -547,7 +564,7 @@ function chasse(complet) {
     candidates.push(f);
   });
 
-  etape('Je compare ' + candidates.length + ' vidéos avec les vues habituelles de leur chaîne');
+  etape('Je compare ' + candidates.length + ' vidéos avec les vues habituelles de leur chaîne', 60, 88, 12);
   const habit = vuesHabituelles([...new Set(candidates.map(f => f.chaine_id))]);
   const explosions = [];
   candidates.forEach(f => {
@@ -560,9 +577,9 @@ function chasse(complet) {
     if (f.x >= SEUIL) explosions.push(f);
   });
   explosions.sort((a, b) => b.x - a.x);
-  etape('Je récupère les meilleurs commentaires de ' + explosions.length + ' explosions');
+  etape('Je récupère les meilleurs commentaires de ' + explosions.length + ' explosions', 88, 94, 3);
   ajouterCommentaires(explosions);
-  if (explosions.some(f => !f.francais)) { etape('Je traduis en français les vidéos en arabe, en anglais…'); traduireExplosions(explosions); }
+  if (explosions.some(f => !f.francais)) { etape('Je traduis en français les vidéos en arabe, en anglais…', 94, 99, 4); traduireExplosions(explosions); }
   const cats = lireCategories();
   explosions.forEach(f => { f.categories = categoriser(f, cats); });
   return { explosions, nomsCats: cats.map(c => c.nom) };
@@ -572,9 +589,8 @@ function travail(complet) {
   CLE = (lire(REGLAGES + '/cle.txt') || '').trim();
   PROGRESSION = true;
   DEBUT = Date.now();
-  etape('Je démarre');
-  try { app.doShellScript('open ' + shq(DOSSIER + '/en-cours.html')); } catch (e) {}
   try {
+    etape('Je démarre', 0, 3, 2);
     const { explosions, nomsCats } = chasse(complet);
     const jour = new Date().toISOString().slice(0, 10);
     const nom = 'explosions-' + jour + (complet ? '' : '-ma-liste');
@@ -584,10 +600,11 @@ function travail(complet) {
     pageProgression(nom + '.html');
     notif('Terminé : ' + explosions.length + ' explosions trouvées.');
   } catch (e) {
-    let msg = 'Problème pendant la recherche : ' + (e && e.message);
-    if (e.message === 'QUOTA') msg = 'Ta clé YouTube a tout utilisé pour aujourd\'hui. Elle revient à zéro à 11 h (heure de Doha).\n\nTu peux aussi relancer le programme et choisir « Changer de clé YouTube ».';
+    let msg = 'Problème pendant la recherche : ' + (e && e.message) + (e && e.line ? ' (ligne ' + e.line + ')' : '');
+    if (e.message === 'QUOTA') msg = 'Ta clé YouTube a tout utilisé pour aujourd\'hui. Elle revient à zéro à ' + heureRemiseAZero() + '.\n\nTu peux aussi relancer le programme et choisir « Changer de clé YouTube ».';
     if (e.message === 'CLE') { msg = 'La clé YouTube ne marche plus. Relance le programme et choisis « Changer de clé YouTube ».'; ecrire(REGLAGES + '/cle.txt', ''); }
-    pageProgression(null, msg);
+    ecrire(DOSSIER + '/journal.txt', new Date().toISOString() + ' version ' + VERSION + '\n' + msg + '\n' + ((e && e.stack) || ''));
+    try { pageProgression(null, msg); } catch (e2) {}
     notif('La recherche s\'est arrêtée, regarde la page.');
   } finally {
     try { app.doShellScript('rm -f ' + shq(REGLAGES + '/en-cours')); } catch (e) {}
@@ -614,8 +631,9 @@ function accueil(script) {
   app.activate();
   try {
     const enCours = lire(REGLAGES + '/en-cours');
-    if (enCours && Date.now() - (+enCours) < 30 * 60000) {
-      app.displayDialog('Une recherche est peut-être déjà en cours. Sa page est dans Téléchargements > Explosions YouTube > en-cours.html.', { buttons: ['Annuler', 'Relancer quand même'], defaultButton: 'Relancer quand même', withTitle: TITRE, withIcon: 'note' });
+    if (enCours && Date.now() - (+enCours) < 60000) {
+      app.doShellScript('open ' + shq(DOSSIER + '/en-cours.html'));   // une recherche tourne : on remontre sa page
+      return;
     }
     CLE = (lire(REGLAGES + '/cle.txt') || '').trim();
     if (!CLE) demanderCle('Bienvenue.');
@@ -639,7 +657,7 @@ function accueil(script) {
     for (;;) {
       const r = app.chooseFromList([OPT_COMPLET, OPT_LISTE, OPT_CLE], {
         withTitle: TITRE + ' · version ' + VERSION,
-        withPrompt: 'Je cherche les vidéos qui ont explosé ce dernier mois : au moins ' + nombre(VUES_MIN) + ' vues et ' + SEUIL + ' fois les vues habituelles de leur chaîne.\n\n' + texteQuota() + '\n\nUne page s\'ouvre tout de suite et te montre où en est la recherche. Tu peux utiliser ton Mac pendant ce temps.',
+        withPrompt: 'Je cherche les vidéos qui ont explosé ce dernier mois : au moins ' + nombre(VUES_MIN) + ' vues et ' + SEUIL + ' fois les vues habituelles de leur chaîne.\n\n' + texteQuota() + '\n\nUne page s\'ouvre tout de suite avec une barre de progression. Cette fenêtre se ferme, c\'est normal : la recherche continue dans la page.',
         defaultItems: [OPT_COMPLET], okButtonName: 'Lancer', cancelButtonName: 'Annuler',
       });
       if (!r) return;
@@ -648,8 +666,9 @@ function accueil(script) {
       break;
     }
     const mode = choix === 'Recherche complète' ? 'complet' : 'liste';
-    ecrire(REGLAGES + '/en-cours', String(Date.now()));
+    DEBUT = Date.now(); ETAPES = []; etape('Je démarre', 0, 3, 2); pageProgression();
     app.doShellScript('/usr/bin/osascript -l JavaScript ' + shq(script) + ' travail ' + mode + ' > /dev/null 2>&1 &');
+    app.doShellScript('open ' + shq(DOSSIER + '/en-cours.html'));
     
   } catch (e) {
     if (e.errorNumber === -128) return;   // Annuler
