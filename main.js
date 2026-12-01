@@ -7,7 +7,7 @@ const app = Application.currentApplication();
 app.includeStandardAdditions = true;
 
 const TITRE = 'Explosions YouTube';
-const VERSION = '4.1';
+const VERSION = '4.2';
 const JOURS = 30;            // vidéos publiées ces 30 derniers jours
 const SEUIL = 10;            // au moins 10 x les vues habituelles de la chaîne
 const VUES_MIN = 100000;     // minimum 100 000 vues
@@ -503,6 +503,23 @@ function dateFr(iso) {
 function nombre(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
+function exportClaude(explosions, jour) {
+  const court = n => (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' k' : String(n));
+  let t = '# Explosions YouTube du ' + dateFr(jour) + ' · ' + explosions.length + ' vidéos\n\n';
+  t += 'Consigne pour Claude : à partir de ces vidéos qui ont explosé (vues comparées aux vues habituelles de leur chaîne) et de leurs commentaires, trouve-moi des sujets pour AJ+ français (RNVP et TikTok). Classe-les du plus fort potentiel au plus faible.\n';
+  [['Explosions', explosions.filter(f => !f.filinfo)], ["Chaînes d'info (7 jours, x3 et plus)", explosions.filter(f => f.filinfo)]].forEach(([titre, l]) => {
+    t += '\n# ' + titre + ' · ' + l.length + ' vidéos\n\n';
+    l.forEach((f, n) => {
+      t += '## ' + (n + 1) + '. x' + f.x + ' · ' + (f.titre_fr || f.titre) + '\n';
+      t += f.chaine + ' (' + (f.filinfo ? "chaîne d'info" : f.media ? 'média' : 'chaîne YouTube') + ') · ' + (f.source === 'liste' ? 'Concurrents' : 'Random') + ' · ' + court(f.vues) + ' vues (habituellement ' + court(f.vues_habituelles) + ') · ' + dateFr(f.publie) + (f.categories.length ? ' · ' + f.categories.join(', ') : '') + '\n';
+      if (f.titre_fr) t += 'Titre original (' + f.langue + ') : ' + f.titre + '\n';
+      t += 'https://youtu.be/' + f.id + '\n';
+      if (f.top_commentaires.length) t += 'Commentaires : ' + f.top_commentaires.map(c => '« ' + c.texte.replace(/\s+/g, ' ').slice(0, 160) + ' » (' + c.likes + ' ♥)').join(' | ') + '\n';
+      t += '\n';
+    });
+  });
+  return t;
+}
 function rapport(explosions, jour, mode, nomsCats) {
   const quotaTxt = CLE ? texteQuota() : '';
   const donnees = explosions.map(f => ({
@@ -535,6 +552,7 @@ select{appearance:none;-webkit-appearance:none;background:var(--carte) url("data
 select:hover{border-color:#3a3a44}select:focus{outline:none;border-color:var(--bleu)}
 .compte{margin-left:auto;color:var(--doux);font-size:13px;padding-bottom:9px}
 .compte b{color:var(--texte);font-size:15px}
+.export{background:var(--rouge);color:#fff;border:0;border-radius:8px;padding:9px 14px;font:600 13.5px inherit;cursor:pointer}.export:hover{filter:brightness(1.1)}
 main{padding:22px 28px 60px;display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:22px}
 .carte{background:var(--carte);border:1px solid var(--bord);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;transition:border-color .15s}
 .carte:hover{border-color:#3a3a44}
@@ -580,6 +598,7 @@ summary:before{content:"▸ ";}details[open] summary:before{content:"▾ "}
     <div class="filtre"><label>Liste</label><select id="src"><option value="">Concurrents + Random</option><option value="liste">Concurrents</option><option value="recherche">Random</option></select></div>
     <div class="filtre"><label>Langue d'origine</label><select id="lg"><option value="">Toutes</option><option value="1">Français</option><option value="0">Traduites</option></select></div>
     <div class="compte"><b id="nb">0</b> vidéos</div>
+    <button id="export" class="export">Exporter pour Claude</button>
   </div>
 </header>
 <main id="liste"></main>
@@ -610,13 +629,31 @@ function afficher(){
   const mx=+$('#mx').value, cat=$('#cat').value, ty=$('#ty').value, src=$('#src').value, lg=$('#lg').value, tri=$('#tri').value;
   let l=D.filter(f=>(onglet?f.i:!f.i)&&f.x>=mx&&(!cat||(cat==='__autres'?!f.cat.length:f.cat.includes(cat)))&&(!ty||String(+f.m)===ty)&&(!src||f.s===src)&&(!lg||String(+f.fr)===lg));
   l.sort((a,b)=>tri==='d'?b.d.localeCompare(a.d):tri==='v'?b.v-a.v:b.x-a.x);
-  $('#nb').textContent=l.length;
+  $('#nb').textContent=l.length;VUE=l;
   $('#liste').innerHTML=(onglet?'<div class="aide">Ces chaînes publient plusieurs vidéos par jour : on regarde leur dernière semaine et on garde les vidéos qui ont fait au moins 3 fois leurs vues habituelles.</div>':'')
     +(l.length?l.map(carte).join(''):'<div class="vide">Aucune vidéo avec ces filtres.</div>');
+}
+let VUE=[];
+function texteClaude(l){
+  const nomsF={mx:'#mx',cat:'#cat',ty:'#ty',src:'#src',lg:'#lg'};
+  const filtres=Object.values(nomsF).map(s=>$(s)).filter(x=>x&&x.offsetParent!==null&&x.value).map(x=>x.options[x.selectedIndex].text).join(', ');
+  let t='# Explosions YouTube · '+document.title.split('·')[1].trim()+' · '+(onglet?"Chaînes d'info (7 jours)":'Explosions')+'\\n';
+  t+='Filtres : '+(filtres||'aucun')+' · '+l.length+' vidéos\\n\\n';
+  t+='Consigne pour Claude : à partir de ces vidéos qui ont explosé (vues comparées aux vues habituelles de leur chaîne) et de leurs commentaires, trouve-moi des sujets pour AJ+ français (RNVP et TikTok). Classe-les du plus fort potentiel au plus faible.\\n\\n';
+  l.forEach((f,n)=>{
+    t+='## '+(n+1)+'. x'+f.x+' · '+f.t+'\\n';
+    t+=f.ch+' ('+(f.i?"chaîne d'info":f.m?'média':'chaîne YouTube')+') · '+(f.s==='liste'?'Concurrents':'Random')+' · '+court(f.v)+' vues (habituellement '+court(f.h)+') · '+date(f.d)+(f.cat.length?' · '+f.cat.join(', '):'')+'\\n';
+    if(f.o)t+='Titre original ('+f.lg+') : '+f.o+'\\n';
+    t+='https://youtu.be/'+f.id+'\\n';
+    if(f.com.length)t+='Commentaires : '+f.com.map(c=>'« '+c.t.replace(/\\s+/g,' ').slice(0,160)+' » ('+c.l+' ♥)').join(' | ')+'\\n';
+    t+='\\n';
+  });
+  return t;
 }
 function compter(){$('#n0').textContent=D.filter(f=>!f.i).length;$('#n1').textContent=D.filter(f=>f.i).length}
 document.querySelectorAll('.onglet').forEach(b=>b.onclick=()=>{document.querySelectorAll('.onglet').forEach(x=>x.classList.remove('on'));b.classList.add('on');onglet=+b.dataset.o;$('#f-type').style.display=onglet?'none':'';if(onglet)$('#ty').value='';remplirSeuils();afficher()});
 ['#tri','#mx','#cat','#ty','#src','#lg'].forEach(s=>$(s).onchange=afficher);
+$('#export').onclick=()=>{const b=new Blob([texteClaude(VUE)],{type:'text/markdown'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='explosions-pour-claude.md';document.body.appendChild(a);a.click();a.remove();$('#export').textContent='Fichier téléchargé ✓';setTimeout(()=>$('#export').textContent='Exporter pour Claude',2500)};
 remplirSeuils();compter();afficher();
 </script></body></html>`;
 }
@@ -704,6 +741,7 @@ function travail(complet) {
     const jour = new Date().toISOString().slice(0, 10);
     const nom = 'explosions-' + jour + (complet ? '' : '-ma-liste');
     ecrire(DOSSIER + '/' + nom + '.json', JSON.stringify(explosions, null, 1));
+    ecrire(DOSSIER + '/' + nom + '-pour-claude.md', exportClaude(explosions, jour));
     ecrire(DOSSIER + '/' + nom + '.html', rapport(explosions, jour, complet ? 'Concurrents + Random' : 'Concurrents', nomsCats));
     ETAPES.forEach(e => { e.fait = true; });
     pageProgression(nom + '.html');
