@@ -7,13 +7,16 @@ const app = Application.currentApplication();
 app.includeStandardAdditions = true;
 
 const TITRE = 'Explosions YouTube';
-const VERSION = '3.3';
+const VERSION = '4.0';
 const JOURS = 30;            // vidéos publiées ces 30 derniers jours
 const SEUIL = 10;            // au moins 10 x les vues habituelles de la chaîne
 const VUES_MIN = 100000;     // minimum 100 000 vues
 const MIN_VIDEOS = 5;        // il faut au moins 5 autres vidéos longues pour juger
 const HABITUDE_MIN = 1000;   // chaînes quasi vides = faux records
-const EN_MEME_TEMPS = 16;     // requêtes YouTube envoyées en même temps
+const EN_MEME_TEMPS = 16;
+const MOTS_PAR_RECHERCHE = 5;  // mots-clés regroupés dans une seule recherche YouTube
+const PAYS_TENDANCES = ['FR', 'BE', 'CH', 'CA', 'SN', 'CI', 'CM', 'MA', 'DZ', 'TN'];
+const CATEGORIES_TENDANCES = ['', '22', '23', '24', '25', '27'];   // tout, vlogs, humour, divertissement, actu-politique, éducation     // requêtes YouTube envoyées en même temps
 const CATS_EXCLUES = ['1', '10', '17', '20'];   // films, musique, sport, jeux vidéo
 const API = 'https://www.googleapis.com/youtube/v3/';
 const HOME = $.NSHomeDirectory().js;
@@ -39,7 +42,7 @@ Sujet racisme : racisme, raciste, racistes, discrimination, discriminé, discrim
 const CHAINES_ACTU = /franceinfo|france ?24|bfm|rfi|cnews|europe 1|rtl|lci|tv5monde|le monde|mediapart|al jazeera|channel 4|jeune afrique|rtbf|rts|2m|i24|c dans l'air|c politique|lcp|france inter|euronews|ouest-france|le parisien|le figaro|libération|l'humanité|brut|konbini|hugodécrypte|blast/i;
 
 const MOTS_DEFAUT = `# Mots-clés de la recherche (une recherche par ligne). Ajoute ou enlève des lignes.
-# Chaque ligne coûte 100 unités de quota YouTube (10 000 par jour) : 70 lignes maximum.
+# Le programme regroupe 5 mots-clés par recherche YouTube (100 unités) : 50 lignes = 1 000 unités.
 racisme France
 violences policières
 CRS
@@ -210,13 +213,13 @@ function url(ressource, params) {
 }
 
 // Télécharge plusieurs adresses en même temps -> textes dans le même ordre
-function telecharger(adresses) {
+function telecharger(adresses, enMemeTemps) {
   if (!adresses.length) return [];
   const dir = TMP + '/explosions-' + Date.now() + '-' + Math.floor(Math.random() * 1e9);
   creerDossier(dir);
   ecrire(dir + '/liste.txt', adresses.map((u, i) => '-o ' + i + '.txt ' + u).join('\n') + '\n');
   try {
-    app.doShellScript('cd ' + shq(dir) + ' && /usr/bin/xargs -P ' + EN_MEME_TEMPS + ' -n 3 /usr/bin/curl -s --max-time 30 < liste.txt; true');
+    app.doShellScript('cd ' + shq(dir) + ' && /usr/bin/xargs -P ' + (enMemeTemps || EN_MEME_TEMPS) + ' -n 3 /usr/bin/curl -s --max-time 30 < liste.txt; true');
   } catch (e) {}
   const res = adresses.map((u, i) => lire(dir + '/' + i + '.txt') || '');
   try { app.doShellScript('rm -rf ' + shq(dir)); } catch (e) {}
@@ -283,33 +286,51 @@ function noterQuota(unites, epuise) {
 function texteQuota() {
   const q = lireQuota();
   const reste = Math.max(0, 10000 - q.utilise);
-  return 'Quota YouTube du jour : il te reste environ ' + nombre(reste) + ' unités sur 10 000 (≈ ' + Math.floor(reste / 5500) + ' recherche(s) complète(s), ≈ ' + Math.floor(reste / 500) + ' recherche(s) par liste). Remise à zéro à ' + heureRemiseAZero() + '.';
+  return 'Quota YouTube du jour : il te reste environ ' + nombre(reste) + ' unités sur 10 000 (≈ ' + Math.floor(reste / 2000) + ' recherche(s) complète(s), ≈ ' + Math.floor(reste / 400) + ' recherche(s) Concurrents). Remise à zéro à ' + heureRemiseAZero() + '.';
 }
 
 // ---------- traduction automatique en français ----------
 const LANGUES = { ar: 'arabe', en: 'anglais', es: 'espagnol', pt: 'portugais', de: 'allemand', it: 'italien', nl: 'néerlandais', tr: 'turc', ru: 'russe', wo: 'wolof' };
-function traduire(textes) {   // -> [{texte, langue}]
-  const adresses = textes.map(t => 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fr&dt=t&q='
-    + encodeURIComponent(String(t).slice(0, 500)).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
-  return telecharger(adresses).map((r, i) => {
-    try {
-      const d = JSON.parse(r);
-      const texte = (d[0] || []).map(x => x[0] || '').join('');
-      return { texte: texte || textes[i], langue: d[2] || '' };
-    } catch (e) { return { texte: textes[i], langue: '' }; }
-  });
+function lireTraduction(r, original) {
+  try {
+    const d = JSON.parse(r);
+    const texte = (d[0] || []).map(x => x[0] || '').join('');
+    if (texte) return { texte, langue: d[2] || '', ok: true };
+  } catch (e) {}
+  return { texte: original, langue: '', ok: false };
 }
+function adresseTraduction(t) {
+  return 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fr&dt=t&q='
+    + encodeURIComponent(String(t).slice(0, 500)).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+function traduire(textes) {   // -> [{texte, langue, ok}], refait doucement ce qui a échoué
+  let res = telecharger(textes.map(adresseTraduction)).map((r, i) => lireTraduction(r, textes[i]));
+  for (let essai = 0; essai < 2; essai++) {
+    const rates = res.map((r, i) => (r.ok ? -1 : i)).filter(i => i >= 0);
+    if (!rates.length) break;
+    app.doShellScript('sleep 2');
+    const again = telecharger(rates.map(i => adresseTraduction(textes[i])), 3);   // plus doucement
+    rates.forEach((i, k) => { const r = lireTraduction(again[k], textes[i]); if (r.ok) res[i] = r; });
+  }
+  return res;
+}
+const ECRITURE_ETRANGERE = /[؀-ۿݐ-ݿЀ-ӿ֐-׿一-鿿]/;
 function traduireExplosions(explosions) {
-  const aTraduire = explosions.filter(f => !f.francais);
-  if (!aTraduire.length) return;
+  // On envoie TOUS les titres : c'est Google Traduction qui dit la langue, pas une devinette.
   const textes = [];
-  aTraduire.forEach(f => { textes.push(f.titre); f.top_commentaires.forEach(c => textes.push(c.texte)); });
+  explosions.forEach(f => { textes.push(f.titre); f.top_commentaires.forEach(c => textes.push(c.texte)); });
   const res = traduire(textes);
   let i = 0;
-  aTraduire.forEach(f => {
+  explosions.forEach(f => {
     const t = res[i++];
-    if (t.langue && t.langue !== 'fr' && t.texte !== f.titre) { f.titre_fr = t.texte; f.langue = LANGUES[t.langue] || t.langue; }
-    f.top_commentaires.forEach(c => { const tc = res[i++]; if (tc.langue && tc.langue !== 'fr') { c.original = c.texte; c.texte = tc.texte; } });
+    const langue = t.ok ? t.langue : (ECRITURE_ETRANGERE.test(f.titre) ? 'inconnue' : (f.francais ? 'fr' : ''));
+    f.francais = langue === 'fr';
+    if (t.ok && langue !== 'fr' && t.texte !== f.titre) { f.titre_fr = t.texte; f.langue = LANGUES[langue] || langue; }
+    if (!t.ok && ECRITURE_ETRANGERE.test(f.titre)) f.traduction_ratee = true;
+    f.top_commentaires.forEach(c => {
+      const tc = res[i++];
+      if (tc.ok && tc.langue && tc.langue !== 'fr') { c.original = c.texte; c.texte = tc.texte; }
+    });
   });
 }
 
@@ -350,8 +371,14 @@ function enFrancais(v) {
 }
 
 function videosDeMaListe(handles, depuis) {
-  const infos = lot(handles.map(h => ({ r: 'channels', p: { part: 'contentDetails', forHandle: h.startsWith('@') ? h : '@' + h } })));
-  let enCours = infos.filter(d => d.items && d.items.length).map(d => ({ pl: d.items[0].contentDetails.relatedPlaylists.uploads, page: null }));
+  const c = cache();
+  const hs = handles.map(h => (h.startsWith('@') ? h : '@' + h));
+  const manquants = hs.filter(h => !c.uploads[h]);
+  lot(manquants.map(h => ({ r: 'channels', p: { part: 'contentDetails', forHandle: h } }))).forEach((d, i) => {
+    if (d.items && d.items.length) c.uploads[manquants[i]] = d.items[0].contentDetails.relatedPlaylists.uploads;
+  });
+  sauverCache();
+  let enCours = hs.filter(h => c.uploads[h]).map(h => ({ pl: c.uploads[h], page: null }));
   const ids = [];
   for (let n = 0; n < 6 && enCours.length; n++) {
     const rep = lot(enCours.map(c => ({ r: 'playlistItems', p: Object.assign({ part: 'contentDetails', playlistId: c.pl, maxResults: 50 }, c.page ? { pageToken: c.page } : {}) })));
@@ -368,6 +395,14 @@ function videosDeMaListe(handles, depuis) {
 }
 
 const RYTHME = {};
+// Cache sur le Mac : playlists des chaînes (pour toujours) et vues habituelles (3 jours)
+let CACHE = null;
+function cache() {
+  if (!CACHE) { try { CACHE = JSON.parse(lire(REGLAGES + '/cache.json') || '{}'); } catch (e) { CACHE = {}; } CACHE.uploads = CACHE.uploads || {}; CACHE.base = CACHE.base || {}; }
+  return CACHE;
+}
+function sauverCache() { if (CACHE) ecrire(REGLAGES + '/cache.json', JSON.stringify(CACHE)); }
+const CACHE_JOURS = 3;
 const NOM_MEDIA = /(^|[^\p{L}])(tv|télé|tele|television|télévision|radio|info|infos|news|journal|média|media|presse|actu|actualités|24)([^\p{L}]|$)/iu;
 const AUTRES_MEDIAS = /\bina\b|\bm6\b|\btf1\b|\barte\b|\brmc\b|canal\+|france ?[2-5]\b|france tv|france télévisions|la france insoumise|rassemblement national|assemblée nationale|sénat|élysée|gouvernement|france rugby|l'équipe|ouest-france|le parisien|libération|mediapart|le monde|huffpost|brut|konbini|loopsider|hugodécrypte/i;
 // Média = nom de média connu, mot de média dans le nom, ou au moins 2 vidéos par jour.
@@ -375,12 +410,20 @@ function estMedia(f) {
   return CHAINES_ACTU.test(f.chaine) || AUTRES_MEDIAS.test(f.chaine) || NOM_MEDIA.test(f.chaine) || (RYTHME[f.chaine_id] || 0) >= 2;
 }
 function vuesHabituelles(chaineIds) {
+  const c = cache();
+  const res = {};
+  const frais = Date.now() - CACHE_JOURS * 86400000;
+  const aFaire = chaineIds.filter(cid => {
+    const b = c.base[cid];
+    if (b && b.t > frais) { res[cid] = b.habit; RYTHME[cid] = b.rythme; return false; }
+    return true;
+  });
   const req = [];
-  for (let i = 0; i < chaineIds.length; i += 50) req.push({ r: 'channels', p: { part: 'contentDetails', id: chaineIds.slice(i, i + 50).join(',') } });
-  const uploads = {};
-  lot(req).forEach(d => (d.items || []).forEach(c => { uploads[c.id] = c.contentDetails.relatedPlaylists.uploads; }));
-  const cles = Object.keys(uploads);
-  const listes = lot(cles.map(cid => ({ r: 'playlistItems', p: { part: 'contentDetails', playlistId: uploads[cid], maxResults: 50 } })));
+  const manquants = aFaire.filter(cid => !c.uploads[cid]);
+  for (let i = 0; i < manquants.length; i += 50) req.push({ r: 'channels', p: { part: 'contentDetails', id: manquants.slice(i, i + 50).join(',') } });
+  lot(req).forEach(d => (d.items || []).forEach(ch => { c.uploads[ch.id] = ch.contentDetails.relatedPlaylists.uploads; }));
+  const cles = aFaire.filter(cid => c.uploads[cid]);
+  const listes = lot(cles.map(cid => ({ r: 'playlistItems', p: { part: 'contentDetails', playlistId: c.uploads[cid], maxResults: 50 } })));
   const parChaine = {};
   cles.forEach((cid, i) => {
     const items = listes[i].items || [];
@@ -391,11 +434,14 @@ function vuesHabituelles(chaineIds) {
   });
   const infos = {};
   details([].concat(...Object.values(parChaine))).forEach(v => { infos[v.id] = v; });
-  const res = {};
   cles.forEach(cid => {
     res[cid] = parChaine[cid].map(id => infos[id]).filter(v => v && secondes((v.contentDetails || {}).duration) > 180)
       .slice(0, 30).map(v => [v.id, +((v.statistics || {}).viewCount || 0)]);
+    c.base[cid] = { t: Date.now(), habit: res[cid], rythme: RYTHME[cid] };
   });
+  // le cache ne garde que les chaînes vues ces 3 derniers jours
+  Object.keys(c.base).forEach(cid => { if (c.base[cid].t <= frais) delete c.base[cid]; });
+  sauverCache();
   return res;
 }
 
@@ -454,10 +500,10 @@ function rapport(explosions, jour, mode, nomsCats) {
 <article class="carte" data-x="${f.x}" data-date="${f.publie}" data-source="${f.source}" data-fr="${f.francais ? 1 : 0}" data-media="${f.media ? 1 : 0}" data-cats="${esc(f.categories.length ? f.categories.join('|') : '__autres')}">
   <a class="mini" href="${f.lien}"><img src="https://i.ytimg.com/vi/${f.id}/mqdefault.jpg" alt=""><span class="x">x${f.x}</span></a>
   <div class="infos">
-    <a class="titre" href="${f.lien}">${esc(f.titre_fr || f.titre)}</a>${f.titre_fr ? `<div class="orig">Traduit ${/^[aeiouéh]/i.test(f.langue || '') ? "de l'" : 'du '}${esc(f.langue)} · ${esc(f.titre)}</div>` : ''}
+    <a class="titre" href="${f.lien}">${esc(f.titre_fr || f.titre)}</a>${f.traduction_ratee ? '<div class="orig" style="color:#e6a23c">Traduction pas disponible pour le moment</div>' : ''}${f.titre_fr ? `<div class="orig">Traduit ${/^[aeiouéh]/i.test(f.langue || '') ? "de l'" : 'du '}${esc(f.langue)} · ${esc(f.titre)}</div>` : ''}
     <div class="meta"><b>${esc(f.chaine)}</b> · publiée le <b>${dateFr(f.publie)}</b></div>
     <div class="meta"><b>${nombre(f.vues)} vues</b> au lieu de ${nombre(f.vues_habituelles)} d'habitude · ${nombre(f.commentaires)} commentaires</div>
-    <div class="meta source">${f.media ? 'Média' : 'Chaîne YouTube'} · ${f.source === 'liste' ? 'Chaîne de ta liste' : 'Trouvée par la recherche « ' + esc(f.trouvee_par) + ' »'}</div>
+    <div class="meta source">${f.media ? 'Média' : 'Chaîne YouTube'} · ${f.source === 'liste' ? 'Concurrents' : 'Random · ' + esc(f.trouvee_par)}</div>
     <div class="tags">${f.categories.map(c => `<span>${esc(c)}</span>`).join('')}</div>
     ${f.top_commentaires.length ? '<ul>' + f.top_commentaires.map(c => `<li${c.original ? ' title="' + esc(c.original) + '"' : ''}><b>${nombre(c.likes)} likes</b> ${esc(c.texte)}</li>`).join('') + '</ul>' : ''}
   </div>
@@ -500,19 +546,20 @@ li b{color:#3ea6ff;margin-right:6px}
 ${quotaTxt ? '<div class="quota">' + esc(quotaTxt) + '</div>' : ''}
 <div class="rang"><small>Trier</small><button class="tri on" data-tri="x">Les plus folles d'abord</button><button class="tri" data-tri="date">Les plus récentes d'abord</button></div>
 <div class="rang"><small>Sujets</small><button class="cat on" data-c="__tout">Tous <i>${explosions.length}</i></button>${boutonsCats}</div>
+<div class="rang"><small>Explosion</small>${[10, 20, 50, 100].map((m, i) => `<button class="mx${i ? '' : ' on'}" data-m="${m}">x${m} et plus <i>${explosions.filter(f => f.x >= m).length}</i></button>`).join('')}</div>
 <div class="rang"><small>Type</small><button class="ty on" data-t="tout">Tous <i>${explosions.length}</i></button><button class="ty" data-t="0">Chaînes YouTube <i>${explosions.filter(f => !f.media).length}</i></button><button class="ty" data-t="1">Médias <i>${explosions.filter(f => f.media).length}</i></button></div>
 <div class="rang"><small>Langue</small><button class="lg on" data-l="tout">Toutes <i>${explosions.length}</i></button><button class="lg" data-l="1">Français <i>${explosions.filter(f => f.francais).length}</i></button><button class="lg" data-l="0">Autres langues <i>${explosions.filter(f => !f.francais).length}</i></button></div>
-<div class="rang"><small>Source</small><button class="src on" data-s="tout">Tout</button><button class="src" data-s="liste">Ta liste de chaînes</button><button class="src" data-s="recherche">Recherche</button></div>
+<div class="rang"><small>Liste</small><button class="src on" data-s="tout">Les deux <i>${explosions.length}</i></button><button class="src" data-s="liste">Concurrents <i>${explosions.filter(f => f.source === 'liste').length}</i></button><button class="src" data-s="recherche">Random <i>${explosions.filter(f => f.source === 'recherche').length}</i></button></div>
 </header>
 <main id="liste">${cartes || '<p class="vide">Aucune explosion cette fois.</p>'}<p class="vide" id="rien">Aucune vidéo avec ces filtres.</p></main>
 <script>
 const liste=document.getElementById('liste');
-let cats=new Set(), src='tout', lg='tout', ty='tout';
+let cats=new Set(), src='tout', lg='tout', ty='tout', mx=10;
 function filtrer(){
   let n=0;
   liste.querySelectorAll('.carte').forEach(e=>{
     const c=e.dataset.cats.split('|');
-    const ok=(src==='tout'||e.dataset.source===src)&&(lg==='tout'||e.dataset.fr===lg)&&(ty==='tout'||e.dataset.media===ty)&&(!cats.size||c.some(x=>cats.has(x)));
+    const ok=(src==='tout'||e.dataset.source===src)&&(lg==='tout'||e.dataset.fr===lg)&&(ty==='tout'||e.dataset.media===ty)&&(+e.dataset.x>=mx)&&(!cats.size||c.some(x=>cats.has(x)));
     e.style.display=ok?'':'none'; if(ok)n++;
   });
   document.getElementById('nb').textContent=n;
@@ -529,6 +576,9 @@ document.querySelectorAll('.cat').forEach(b=>b.onclick=()=>{
   if(b===tout){cats.clear();document.querySelectorAll('.cat').forEach(x=>x.classList.remove('on'));tout.classList.add('on');}
   else{b.classList.toggle('on');b.classList.contains('on')?cats.add(b.dataset.c):cats.delete(b.dataset.c);tout.classList.toggle('on',!cats.size);}
   filtrer();
+});
+document.querySelectorAll('.mx').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.mx').forEach(x=>x.classList.remove('on'));b.classList.add('on');mx=+b.dataset.m;filtrer();
 });
 document.querySelectorAll('.ty').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.ty').forEach(x=>x.classList.remove('on'));b.classList.add('on');ty=b.dataset.t;filtrer();
@@ -554,15 +604,23 @@ function chasse(complet) {
 
   if (complet) {
     const mots = lignes(lire(DOSSIER + '/mots_cles.txt'));
-    etape('Je cherche sur tout YouTube avec tes ' + mots.length + ' mots-clés', 25, 45, 8);
-    const rep = lot(mots.map(m => ({ r: 'search', p: { part: 'id', q: m, type: 'video', regionCode: 'FR', relevanceLanguage: 'fr', publishedAfter: depuis, order: 'viewCount', maxResults: 50 } })));
-    rep.forEach((d, i) => (d.items || []).forEach(it => { ids.push(it.id.videoId); if (!trouveePar[it.id.videoId]) trouveePar[it.id.videoId] = mots[i]; }));
-    let page = null;
-    for (let n = 0; n < 4; n++) {
-      const d = lot([{ r: 'videos', p: Object.assign({ part: 'id', chart: 'mostPopular', regionCode: 'FR', maxResults: 50 }, page ? { pageToken: page } : {}) }])[0];
-      (d.items || []).forEach(it => { ids.push(it.id); if (!trouveePar[it.id]) trouveePar[it.id] = 'tendances France'; });
-      page = d.nextPageToken;
-      if (!page) break;
+    // Une recherche coûte 100 unités : on met 5 mots-clés par recherche (« mot1|mot2|… » = l'un OU l'autre).
+    const groupes = [];
+    for (let i = 0; i < mots.length; i += MOTS_PAR_RECHERCHE) groupes.push(mots.slice(i, i + MOTS_PAR_RECHERCHE));
+    etape('Random : je cherche sur tout YouTube avec tes ' + mots.length + ' mots-clés et les tendances de ' + PAYS_TENDANCES.length + ' pays', 25, 45, 10);
+    const rep = lot(groupes.map(g => ({ r: 'search', p: { part: 'id', q: g.join('|'), type: 'video', regionCode: 'FR', relevanceLanguage: 'fr', publishedAfter: depuis, order: 'viewCount', maxResults: 50 } })));
+    rep.forEach((d, i) => (d.items || []).forEach(it => { ids.push(it.id.videoId); if (!trouveePar[it.id.videoId]) trouveePar[it.id.videoId] = groupes[i].join(', '); }));
+    // Tendances : 1 unité pour 50 vidéos, presque gratuit
+    let tendances = [];
+    PAYS_TENDANCES.forEach(pays => CATEGORIES_TENDANCES.forEach(cat => tendances.push({ pays, cat, page: null })));
+    for (let n = 0; n < 4 && tendances.length; n++) {
+      const reps = lot(tendances.map(t => ({ r: 'videos', p: Object.assign({ part: 'id', chart: 'mostPopular', regionCode: t.pays, maxResults: 50 }, t.cat ? { videoCategoryId: t.cat } : {}, t.page ? { pageToken: t.page } : {}) })));
+      const suite = [];
+      reps.forEach((d, i) => {
+        (d.items || []).forEach(it => { ids.push(it.id); if (!trouveePar[it.id]) trouveePar[it.id] = 'tendances ' + tendances[i].pays; });
+        if (d.nextPageToken) suite.push(Object.assign({}, tendances[i], { page: d.nextPageToken }));
+      });
+      tendances = suite;
     }
   }
 
@@ -597,7 +655,8 @@ function chasse(complet) {
   explosions.sort((a, b) => b.x - a.x);
   etape('Je récupère les meilleurs commentaires de ' + explosions.length + ' explosions', 88, 94, 3);
   ajouterCommentaires(explosions);
-  if (explosions.some(f => !f.francais)) { etape('Je traduis en français les vidéos en arabe, en anglais…', 94, 99, 4); traduireExplosions(explosions); }
+  etape('Je traduis en français tout ce qui est en arabe, en anglais…', 94, 99, 6);
+  traduireExplosions(explosions);
   const cats = lireCategories();
   explosions.forEach(f => { f.categories = categoriser(f, cats); });
   return { explosions, nomsCats: cats.map(c => c.nom) };
@@ -613,7 +672,7 @@ function travail(complet) {
     const jour = new Date().toISOString().slice(0, 10);
     const nom = 'explosions-' + jour + (complet ? '' : '-ma-liste');
     ecrire(DOSSIER + '/' + nom + '.json', JSON.stringify(explosions, null, 1));
-    ecrire(DOSSIER + '/' + nom + '.html', rapport(explosions, jour, complet ? 'recherche complète + ta liste' : 'ta liste de chaînes', nomsCats));
+    ecrire(DOSSIER + '/' + nom + '.html', rapport(explosions, jour, complet ? 'Concurrents + Random' : 'Concurrents', nomsCats));
     ETAPES.forEach(e => { e.fait = true; });
     pageProgression(nom + '.html');
     notif('Terminé : ' + explosions.length + ' explosions trouvées.');
@@ -668,8 +727,8 @@ function accueil(script) {
         throw e;
       }
     }
-    const OPT_COMPLET = 'Recherche complète : tout YouTube + ta liste (environ 3 min)';
-    const OPT_LISTE = 'Seulement ma liste de chaînes (environ 1 min)';
+    const OPT_COMPLET = 'Recherche complète : Concurrents + Random sur tout YouTube (environ 1 min)';
+    const OPT_LISTE = 'Seulement les Concurrents (environ 30 s)';
     const OPT_CLE = 'Changer de clé YouTube';
     let choix;
     for (;;) {
