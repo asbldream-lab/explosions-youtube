@@ -7,7 +7,7 @@ const app = Application.currentApplication();
 app.includeStandardAdditions = true;
 
 const TITRE = 'Explosions YouTube';
-const VERSION = '4.2';
+const VERSION = '4.3';
 const JOURS = 30;            // vidéos publiées ces 30 derniers jours
 const SEUIL = 10;            // au moins 10 x les vues habituelles de la chaîne
 const VUES_MIN = 100000;     // minimum 100 000 vues
@@ -529,6 +529,7 @@ function rapport(explosions, jour, mode, nomsCats) {
     com: f.top_commentaires.map(c => ({ t: c.texte, l: c.likes, o: c.original || '' })),
   }));
   const json = JSON.stringify(donnees).replace(/</g, '\\u003c');
+  const toutPourClaude = JSON.stringify(exportClaude(explosions, jour)).replace(/</g, '\\u003c');
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Explosions YouTube · ${dateFr(jour)}</title>
 <style>
@@ -604,6 +605,7 @@ summary:before{content:"▸ ";}details[open] summary:before{content:"▾ "}
 <main id="liste"></main>
 <script>
 const D=${json};
+const TOUT=${toutPourClaude};
 const MOIS=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
 const $=s=>document.querySelector(s);
 let onglet=0;
@@ -634,26 +636,10 @@ function afficher(){
     +(l.length?l.map(carte).join(''):'<div class="vide">Aucune vidéo avec ces filtres.</div>');
 }
 let VUE=[];
-function texteClaude(l){
-  const nomsF={mx:'#mx',cat:'#cat',ty:'#ty',src:'#src',lg:'#lg'};
-  const filtres=Object.values(nomsF).map(s=>$(s)).filter(x=>x&&x.offsetParent!==null&&x.value).map(x=>x.options[x.selectedIndex].text).join(', ');
-  let t='# Explosions YouTube · '+document.title.split('·')[1].trim()+' · '+(onglet?"Chaînes d'info (7 jours)":'Explosions')+'\\n';
-  t+='Filtres : '+(filtres||'aucun')+' · '+l.length+' vidéos\\n\\n';
-  t+='Consigne pour Claude : à partir de ces vidéos qui ont explosé (vues comparées aux vues habituelles de leur chaîne) et de leurs commentaires, trouve-moi des sujets pour AJ+ français (RNVP et TikTok). Classe-les du plus fort potentiel au plus faible.\\n\\n';
-  l.forEach((f,n)=>{
-    t+='## '+(n+1)+'. x'+f.x+' · '+f.t+'\\n';
-    t+=f.ch+' ('+(f.i?"chaîne d'info":f.m?'média':'chaîne YouTube')+') · '+(f.s==='liste'?'Concurrents':'Random')+' · '+court(f.v)+' vues (habituellement '+court(f.h)+') · '+date(f.d)+(f.cat.length?' · '+f.cat.join(', '):'')+'\\n';
-    if(f.o)t+='Titre original ('+f.lg+') : '+f.o+'\\n';
-    t+='https://youtu.be/'+f.id+'\\n';
-    if(f.com.length)t+='Commentaires : '+f.com.map(c=>'« '+c.t.replace(/\\s+/g,' ').slice(0,160)+' » ('+c.l+' ♥)').join(' | ')+'\\n';
-    t+='\\n';
-  });
-  return t;
-}
 function compter(){$('#n0').textContent=D.filter(f=>!f.i).length;$('#n1').textContent=D.filter(f=>f.i).length}
 document.querySelectorAll('.onglet').forEach(b=>b.onclick=()=>{document.querySelectorAll('.onglet').forEach(x=>x.classList.remove('on'));b.classList.add('on');onglet=+b.dataset.o;$('#f-type').style.display=onglet?'none':'';if(onglet)$('#ty').value='';remplirSeuils();afficher()});
 ['#tri','#mx','#cat','#ty','#src','#lg'].forEach(s=>$(s).onchange=afficher);
-$('#export').onclick=()=>{const b=new Blob([texteClaude(VUE)],{type:'text/markdown'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='explosions-pour-claude.md';document.body.appendChild(a);a.click();a.remove();$('#export').textContent='Fichier téléchargé ✓';setTimeout(()=>$('#export').textContent='Exporter pour Claude',2500)};
+$('#export').onclick=()=>{const b=new Blob([TOUT],{type:'text/markdown'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='explosions-pour-claude.md';document.body.appendChild(a);a.click();a.remove();$('#export').textContent='Fichier téléchargé ✓';setTimeout(()=>$('#export').textContent='Exporter pour Claude',2500)};
 remplirSeuils();compter();afficher();
 </script></body></html>`;
 }
@@ -741,7 +727,6 @@ function travail(complet) {
     const jour = new Date().toISOString().slice(0, 10);
     const nom = 'explosions-' + jour + (complet ? '' : '-ma-liste');
     ecrire(DOSSIER + '/' + nom + '.json', JSON.stringify(explosions, null, 1));
-    ecrire(DOSSIER + '/' + nom + '-pour-claude.md', exportClaude(explosions, jour));
     ecrire(DOSSIER + '/' + nom + '.html', rapport(explosions, jour, complet ? 'Concurrents + Random' : 'Concurrents', nomsCats));
     ETAPES.forEach(e => { e.fait = true; });
     pageProgression(nom + '.html');
