@@ -7,7 +7,7 @@ const app = Application.currentApplication();
 app.includeStandardAdditions = true;
 
 const TITRE = 'Explosions YouTube';
-const VERSION = '4.3';
+const VERSION = '4.4';
 const JOURS = 30;            // vidéos publiées ces 30 derniers jours
 const SEUIL = 10;            // au moins 10 x les vues habituelles de la chaîne
 const VUES_MIN = 100000;     // minimum 100 000 vues
@@ -219,13 +219,13 @@ function url(ressource, params) {
 }
 
 // Télécharge plusieurs adresses en même temps -> textes dans le même ordre
-function telecharger(adresses, enMemeTemps) {
+function telecharger(adresses, enMemeTemps, delai) {
   if (!adresses.length) return [];
   const dir = TMP + '/explosions-' + Date.now() + '-' + Math.floor(Math.random() * 1e9);
   creerDossier(dir);
   ecrire(dir + '/liste.txt', adresses.map((u, i) => '-o ' + i + '.txt ' + u).join('\n') + '\n');
   try {
-    app.doShellScript('cd ' + shq(dir) + ' && /usr/bin/xargs -P ' + (enMemeTemps || EN_MEME_TEMPS) + ' -n 3 /usr/bin/curl -s --max-time 30 < liste.txt; true');
+    app.doShellScript('cd ' + shq(dir) + ' && /usr/bin/xargs -P ' + (enMemeTemps || EN_MEME_TEMPS) + ' -n 3 /usr/bin/curl -s --max-time ' + (delai || 30) + ' < liste.txt; true');
   } catch (e) {}
   const res = adresses.map((u, i) => lire(dir + '/' + i + '.txt') || '');
   try { app.doShellScript('rm -rf ' + shq(dir)); } catch (e) {}
@@ -292,7 +292,7 @@ function noterQuota(unites, epuise) {
 function texteQuota() {
   const q = lireQuota();
   const reste = Math.max(0, 10000 - q.utilise);
-  return 'Quota YouTube du jour : il te reste environ ' + nombre(reste) + ' unités sur 10 000 (≈ ' + Math.floor(reste / 2000) + ' recherche(s) complète(s), ≈ ' + Math.floor(reste / 400) + ' recherche(s) Concurrents). Remise à zéro à ' + heureRemiseAZero() + '.';
+  return 'Quota YouTube du jour : il te reste environ ' + nombre(reste) + ' unités sur 10 000 (≈ ' + Math.floor(reste / 1500) + ' recherche(s) complète(s), ≈ ' + Math.floor(reste / 400) + ' recherche(s) Concurrents). Remise à zéro à ' + heureRemiseAZero() + '.';
 }
 
 // ---------- traduction automatique en français ----------
@@ -309,35 +309,37 @@ function adresseTraduction(t) {
   return 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fr&dt=t&q='
     + encodeURIComponent(String(t).slice(0, 500)).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 }
-function traduire(textes) {   // -> [{texte, langue, ok}], refait doucement ce qui a échoué
-  let res = telecharger(textes.map(adresseTraduction)).map((r, i) => lireTraduction(r, textes[i]));
-  for (let essai = 0; essai < 2; essai++) {
-    const rates = res.map((r, i) => (r.ok ? -1 : i)).filter(i => i >= 0);
-    if (!rates.length) break;
+function traduire(textes) {   // -> [{texte, langue, ok}] ; ne bloque jamais longtemps
+  const res = [];
+  for (let i = 0; i < textes.length; i += 120) {   // par paquets, pour que la barre avance
+    const paquet = textes.slice(i, i + 120);
+    telecharger(paquet.map(adresseTraduction), 6, 10).forEach((r, k) => res.push(lireTraduction(r, paquet[k])));
+    if (PROGRESSION) pageProgression();
+  }
+  const rates = res.map((r, i) => (r.ok ? -1 : i)).filter(i => i >= 0);
+  if (rates.length && rates.length <= 60) {   // un seul deuxième essai, et seulement s'il en manque peu
     app.doShellScript('sleep 2');
-    const again = telecharger(rates.map(i => adresseTraduction(textes[i])), 3);   // plus doucement
+    const again = telecharger(rates.map(i => adresseTraduction(textes[i])), 3, 10);
     rates.forEach((i, k) => { const r = lireTraduction(again[k], textes[i]); if (r.ok) res[i] = r; });
   }
   return res;
 }
 const ECRITURE_ETRANGERE = /[؀-ۿݐ-ݿЀ-ӿ֐-׿一-鿿]/;
 function traduireExplosions(explosions) {
-  // On envoie TOUS les titres : c'est Google Traduction qui dit la langue, pas une devinette.
-  const textes = [];
-  explosions.forEach(f => { textes.push(f.titre); f.top_commentaires.forEach(c => textes.push(c.texte)); });
-  const res = traduire(textes);
-  let i = 0;
-  explosions.forEach(f => {
-    const t = res[i++];
+  // 1) les titres : Google Traduction dit la langue de chaque vidéo
+  const titres = traduire(explosions.map(f => f.titre));
+  const aTraduire = [];
+  explosions.forEach((f, i) => {
+    const t = titres[i];
     const langue = t.ok ? t.langue : (ECRITURE_ETRANGERE.test(f.titre) ? 'inconnue' : (f.francais ? 'fr' : ''));
     f.francais = langue === 'fr';
     if (t.ok && langue !== 'fr' && t.texte !== f.titre) { f.titre_fr = t.texte; f.langue = LANGUES[langue] || langue; }
     if (!t.ok && ECRITURE_ETRANGERE.test(f.titre)) f.traduction_ratee = true;
-    f.top_commentaires.forEach(c => {
-      const tc = res[i++];
-      if (tc.ok && tc.langue && tc.langue !== 'fr') { c.original = c.texte; c.texte = tc.texte; }
-    });
+    // 2) les commentaires : seulement pour les vidéos pas en français, ou s'ils sont écrits en arabe…
+    f.top_commentaires.forEach(c => { if (!f.francais || ECRITURE_ETRANGERE.test(c.texte)) aTraduire.push(c); });
   });
+  const coms = traduire(aTraduire.map(c => c.texte));
+  aTraduire.forEach((c, i) => { const tc = coms[i]; if (tc.ok && tc.langue && tc.langue !== 'fr') { c.original = c.texte; c.texte = tc.texte; } });
 }
 
 function secondes(iso) {
@@ -422,6 +424,23 @@ const AUTRES_MEDIAS = /\bina\b|\bm6\b|\btf1\b|\barte\b|\brmc\b|canal\+|france ?[
 // Média = nom de média connu, mot de média dans le nom, ou au moins 2 vidéos par jour.
 function estMedia(f) {
   return CHAINES_ACTU.test(f.chaine) || AUTRES_MEDIAS.test(f.chaine) || NOM_MEDIA.test(f.chaine) || (RYTHME[f.chaine_id] || 0) >= 2;
+}
+function statsChaines(ids) {
+  const c = cache();
+  c.stats = c.stats || {};
+  const frais = Date.now() - CACHE_JOURS * 86400000;
+  const res = {};
+  const manquants = ids.filter(id => { const st = c.stats[id]; if (st && st.t > frais) { res[id] = st; return false; } return true; });
+  const req = [];
+  for (let i = 0; i < manquants.length; i += 50) req.push({ r: 'channels', p: { part: 'statistics', id: manquants.slice(i, i + 50).join(',') } });
+  lot(req).forEach(d => (d.items || []).forEach(ch => {
+    const s = ch.statistics || {};
+    const nb = +(s.videoCount || 0);
+    res[ch.id] = c.stats[ch.id] = { t: Date.now(), moyenne: nb ? +(s.viewCount || 0) / nb : 0 };
+  }));
+  Object.keys(c.stats).forEach(id => { if (c.stats[id].t <= frais) delete c.stats[id]; });
+  sauverCache();
+  return res;
 }
 function vuesHabituelles(chaineIds) {
   const c = cache();
@@ -540,6 +559,7 @@ header{position:sticky;top:0;z-index:5;background:rgba(11,11,13,.92);backdrop-fi
 .haut{display:flex;align-items:center;gap:14px;padding:16px 28px 0}
 .logo{width:30px;height:30px;border-radius:7px;background:var(--rouge);color:#fff;font-weight:800;display:grid;place-items:center;font-size:17px}
 .haut h1{font-size:18px;margin:0;font-weight:700;letter-spacing:-.2px}
+.histo{color:var(--doux);text-decoration:none;border:1px solid var(--bord);border-radius:8px;padding:5px 11px;font-size:13px;margin-left:8px}.histo:hover{color:var(--texte);border-color:#3a3a44}
 .haut .info{margin-left:auto;color:var(--doux);font-size:12px;text-align:right}
 .haut .info b{color:var(--vert);font-weight:600}
 .onglets{display:flex;gap:26px;padding:0 28px;margin-top:12px}
@@ -585,7 +605,7 @@ summary:before{content:"▸ ";}details[open] summary:before{content:"▾ "}
 .aide{grid-column:1/-1;color:var(--doux);font-size:13px;background:#16161a;border:1px solid var(--bord);border-radius:10px;padding:12px 16px}
 </style></head><body>
 <header>
-  <div class="haut"><div class="logo">Y</div><h1>Explosions YouTube</h1>
+  <div class="haut"><div class="logo">Y</div><h1>Explosions YouTube</h1><a class="histo" href="historique.html">Historique</a>
     <div class="info">${dateFr(jour)} · ${esc(mode)}<br>${quotaTxt ? '<b>' + esc(quotaTxt) + '</b>' : ''}</div></div>
   <div class="onglets">
     <button class="onglet on" data-o="0">Explosions<span id="n0"></span></button>
@@ -644,6 +664,29 @@ remplirSeuils();compter();afficher();
 </script></body></html>`;
 }
 
+// ---------- historique des recherches ----------
+function lireHistorique() { try { return JSON.parse(lire(REGLAGES + '/historique.json') || '[]'); } catch (e) { return []; } }
+function ajouterHistorique(entree) {
+  const h = lireHistorique().filter(x => x.fichier !== entree.fichier);
+  h.unshift(entree);
+  ecrire(REGLAGES + '/historique.json', JSON.stringify(h));
+  pageHistorique(h);
+}
+function pageHistorique(h) {
+  h = h || lireHistorique();
+  const lignes = h.map(x => `<a class="ligne" href="${encodeURI(x.fichier)}"><div class="quand"><b>${dateFr(x.date)}</b><span>${esc(x.heure || '')}</span></div>
+    <div class="quoi"><div class="mode">${esc(x.mode)} · <b>${x.nb}</b> explosions${x.nbInfo ? ' · <b>' + x.nbInfo + '</b> chaînes d\'info' : ''}</div>
+    <div class="top">${(x.top || []).map(t => esc(t)).join(' · ')}</div></div><div class="fl">›</div></a>`).join('');
+  ecrire(DOSSIER + '/historique.html', `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Historique · Explosions YouTube</title>
+<style>body{margin:0;background:#0b0b0d;color:#ececf1;font:14px/1.45 -apple-system,sans-serif}.wrap{max-width:900px;margin:0 auto;padding:36px 28px}
+.haut{display:flex;align-items:center;gap:12px;margin-bottom:24px}.logo{width:30px;height:30px;border-radius:7px;background:#ff3b30;color:#fff;font-weight:800;display:grid;place-items:center}
+h1{font-size:20px;margin:0}.ligne{display:flex;gap:18px;align-items:center;background:#141417;border:1px solid #24242a;border-radius:12px;padding:14px 18px;margin-bottom:10px;color:inherit;text-decoration:none}
+.ligne:hover{border-color:#3a3a44}.quand{width:110px;flex:none}.quand b{display:block}.quand span{color:#9a9aa6;font-size:13px}.mode{color:#9a9aa6}.mode b{color:#ececf1}
+.top{color:#c9c9d3;font-size:13px;margin-top:4px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}.quoi{flex:1;min-width:0}.fl{color:#9a9aa6;font-size:22px}
+.vide{color:#9a9aa6;padding:40px 0}</style></head><body><div class="wrap"><div class="haut"><div class="logo">Y</div><h1>Mes recherches</h1></div>
+${lignes || '<p class="vide">Aucune recherche pour le moment.</p>'}</div></body></html>`);
+}
+
 // ---------- la recherche (en arrière-plan) ----------
 function chasse(complet) {
   const depuis = new Date(Date.now() - JOURS * 86400000).toISOString().slice(0, 19) + 'Z';
@@ -695,6 +738,15 @@ function chasse(complet) {
   });
 
   etape('Je compare ' + candidates.length + ' vidéos avec les vues habituelles de leur chaîne', 60, 88, 12);
+  // Pré-tri presque gratuit (1 unité pour 50 chaînes) : moyenne de toute la vie de la chaîne.
+  // Une vidéo qui ne fait même pas 1,5 fois cette moyenne n'a quasiment aucune chance d'être une explosion x10.
+  const stats = statsChaines([...new Set(candidates.filter(f => !f.filinfo).map(f => f.chaine_id))]);
+  const avant = candidates.length;
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const f = candidates[i], st = stats[f.chaine_id];
+    if (!f.filinfo && st && st.moyenne > 0 && f.vues < 1.5 * st.moyenne) candidates.splice(i, 1);
+  }
+  ETAPES[ETAPES.length - 1].texte = 'Je compare ' + candidates.length + ' vidéos avec les vues habituelles de leur chaîne (' + (avant - candidates.length) + ' écartées d\'office)';
   const habit = vuesHabituelles([...new Set(candidates.map(f => f.chaine_id))]);
   const explosions = [];
   candidates.forEach(f => {
@@ -725,9 +777,14 @@ function travail(complet) {
     etape('Je démarre', 0, 3, 2);
     const { explosions, nomsCats } = chasse(complet);
     const jour = new Date().toISOString().slice(0, 10);
-    const nom = 'explosions-' + jour + (complet ? '' : '-ma-liste');
+    const maintenant = new Date();
+    const heure = String(maintenant.getHours()).padStart(2, '0') + 'h' + String(maintenant.getMinutes()).padStart(2, '0');
+    const nom = 'explosions-' + jour + '-' + heure + (complet ? '' : '-concurrents');
     ecrire(DOSSIER + '/' + nom + '.json', JSON.stringify(explosions, null, 1));
     ecrire(DOSSIER + '/' + nom + '.html', rapport(explosions, jour, complet ? 'Concurrents + Random' : 'Concurrents', nomsCats));
+    ajouterHistorique({ fichier: nom + '.html', date: maintenant.toISOString(), heure, mode: complet ? 'Concurrents + Random' : 'Concurrents',
+      nb: explosions.filter(f => !f.filinfo).length, nbInfo: explosions.filter(f => f.filinfo).length,
+      top: explosions.filter(f => !f.filinfo).slice(0, 3).map(f => f.titre_fr || f.titre) });
     ETAPES.forEach(e => { e.fait = true; });
     pageProgression(nom + '.html');
     notif('Terminé : ' + explosions.length + ' explosions trouvées.');
@@ -760,6 +817,13 @@ function accueil(script) {
   if (lire(DOSSIER + '/mots_cles.txt') === null) ecrire(DOSSIER + '/mots_cles.txt', MOTS_DEFAUT);
   if (lire(DOSSIER + '/chaines.txt') === null) ecrire(DOSSIER + '/chaines.txt', CHAINES_DEFAUT);
   if (lire(DOSSIER + '/categories.txt') === null) ecrire(DOSSIER + '/categories.txt', CATEGORIES_DEFAUT);
+  if (lire(REGLAGES + '/historique.json') === null) {   // reprend les recherches faites avant l'historique
+    let fichiers = [];
+    try { fichiers = app.doShellScript('cd ' + shq(DOSSIER) + ' && ls -1t explosions-*.html 2>/dev/null; true').split(/\r|\n/).filter(Boolean); } catch (e) {}
+    const h = fichiers.map(f => ({ fichier: f, date: (f.match(/\d{4}-\d{2}-\d{2}/) || [new Date().toISOString().slice(0, 10)])[0] + 'T12:00:00Z', heure: '', mode: /ma-liste|concurrents/.test(f) ? 'Concurrents' : 'Concurrents + Random', nb: '–', nbInfo: 0, top: [] }));
+    ecrire(REGLAGES + '/historique.json', JSON.stringify(h));
+    pageHistorique(h);
+  }
   if (lire(REGLAGES + '/ajout-euronews') === null) {   // ajout demandé le 1er décembre, une seule fois
     const ch = lire(DOSSIER + '/chaines.txt') || '';
     if (!/@euronewsfr/i.test(ch)) ecrire(DOSSIER + '/chaines.txt', ch.replace(/\s*$/, '') + '\n@euronewsfr\n');
@@ -790,15 +854,17 @@ function accueil(script) {
     const OPT_COMPLET = 'Recherche complète : Concurrents + Random sur tout YouTube (environ 1 min)';
     const OPT_LISTE = 'Seulement les Concurrents (environ 30 s)';
     const OPT_CLE = 'Changer de clé YouTube';
+    const OPT_HISTO = 'Voir mes recherches précédentes';
     let choix;
     for (;;) {
-      const r = app.chooseFromList([OPT_COMPLET, OPT_LISTE, OPT_CLE], {
+      const r = app.chooseFromList([OPT_COMPLET, OPT_LISTE, OPT_HISTO, OPT_CLE], {
         withTitle: TITRE + ' · version ' + VERSION,
         withPrompt: 'Je cherche les vidéos qui ont explosé ce dernier mois : au moins ' + nombre(VUES_MIN) + ' vues et ' + SEUIL + ' fois les vues habituelles de leur chaîne.\n\n' + texteQuota() + '\n\nUne page s\'ouvre tout de suite avec une barre de progression. Cette fenêtre se ferme, c\'est normal : la recherche continue dans la page.',
         defaultItems: [OPT_COMPLET], okButtonName: 'Lancer', cancelButtonName: 'Annuler',
       });
       if (!r) return;
       if (r[0] === OPT_CLE) { demanderCle('Nouvelle clé.'); continue; }
+      if (r[0] === OPT_HISTO) { pageHistorique(); app.doShellScript('open ' + shq(DOSSIER + '/historique.html')); return; }
       choix = r[0] === OPT_COMPLET ? 'Recherche complète' : 'Seulement ma liste';
       break;
     }
