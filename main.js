@@ -7,10 +7,10 @@ app.includeStandardAdditions = true;
 const HOME = app.systemAttribute('HOME');
 const DOSSIER = HOME + '/Downloads/Veille TikTok';
 // ---------- VERSION : à changer à chaque modification ----------
-const VERSION = '2.3';
+const VERSION = '2.4';
 // ---------- consignes écrites en haut de chaque fichier, pour le coller tel quel dans une IA ----------
-const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) Réponds court, en français simple, sans intro ni conclusion.';
-const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets evergreen les plus forts ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner.';
+const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) PRIORITÉ D\'ABDEL : les sujets sur les familles immigrées (africaines, maghrébines, comoriennes…) : les clichés, l\'éducation, le mariage, la pression des parents, les privilèges et les injustices entre filles et garçons, entre l\'aîné(e) et le petit dernier. Les vidéos marquées theme = famille en parlent : traite-les à part. 6) Réponds court, en français simple, sans intro ni conclusion.';
+const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets FAMILLE les plus forts (clichés, éducation, injustices filles/garçons ou aîné/petit dernier, mariage), avec les commentaires où les gens racontent leur propre vie ; (b bis) les 2 autres sujets evergreen les plus forts ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner.';
 const CONSIGNES_SUJET = REGLES_COMMUNES + ' TA MISSION : ce fichier rassemble les vidéos TikTok et les commentaires sur UN sujet (voir le champ recherches). Dis-moi (a) combien de vidéos existent, lesquelles ont marché et quels comptes en ont parlé ; (b) ce que disent les commentaires, regroupés par idée, avec les plus likés mot pour mot ; (c) quels angles ont déjà été pris ; (d) un angle drôle et original que personne n\'a fait, avec 3 titres en majuscules ; (e) les faits à vérifier avant de tourner.';
 const TITRE = 'Veille TikTok v' + VERSION;
 
@@ -20,6 +20,9 @@ const RECHERCHES = ['actu france', 'tendance actu', 'buzz france', 'polémique',
   'racisme en france', 'gaza', 'evergreen: éducation africaine', 'evergreen: parents maghrébins',
   'evergreen: storytime racisme', 'evergreen: vie de racisé', 'evergreen: témoignage'];
 const ACTU_JOURS_MAX = 2;
+// thème FAMILLE (priorité d'Abdel) : toujours ajouté aux recherches, toutes dates
+const RECHERCHES_FAMILLE = ['famille: fille garçon famille africaine', 'famille: injustice frère soeur parents', 'famille: fille aînée africaine', 'famille: parents arabes mariage', 'famille: mariage parents africains', 'famille: privilège garçon famille maghrébine', 'famille: le petit dernier chouchou', 'famille: daronne maghrébine', 'famille: éducation à l\'africaine'];
+const MOTS_FAMILLE = /(parents? (africain|maghr[ée]bin|arabe|comorien|s[ée]n[ée]galais|congolais|alg[ée]rien|marocain|tunisien)|famille (africaine|maghr[ée]bine|arabe|comorienne)|daronn?e|darons|fille a[iî]n[ée]e|a[iî]n[ée]e? de la famille|petit dernier|chouchou|grand fr[èe]re|grande s(oe|œ)ur|fille ou gar[çc]on|filles? et (les )?gar[çc]ons|gar[çc]ons? et (les )?filles|[ée]ducation (africaine|[àa] l.africaine|maghr[ée]bine|arabe)|mariage forc[ée]|belle-famille|belle-m[èe]re)/i;
 const COMPTES = ['ajplusfrancais', 'brutofficiel', 'hugodecrypte', 'franceinfo', 'lemondefr', 'mediapartfr', 'streetpress', 'konbini'];
 
 function lireListe(nom, defaut) { // fichiers modifiables à côté des résultats
@@ -198,16 +201,17 @@ function recherches(liste, defilements) {
   const out = [];
   liste.forEach((ligne, iq) => {
     progres(iq / liste.length, 'Recherche ' + (iq + 1) + '/' + liste.length);
-    const evergreen = /^evergreen\s*:/i.test(ligne);
-    const q = ligne.replace(/^evergreen\s*:\s*/i, '');
+    const famille = /^famille\s*:/i.test(ligne);
+    const evergreen = famille || /^evergreen\s*:/i.test(ligne);
+    const q = ligne.replace(/^(evergreen|famille)\s*:\s*/i, '');
     ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), 4);
     // l'actu demande plus de défilement, car on jette tout ce qui a plus de 2 jours
     for (let i = 0; i < (evergreen ? defilements : defilements * 2); i++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
     let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
     l.forEach(dater);
     const gardees = evergreen ? l : l.filter(frais);
-    gardees.forEach(v => { v.source = 'recherche : ' + q; v.type = evergreen ? 'evergreen' : 'actu'; out.push(v); });
-    log('recherche ' + q + (evergreen ? ' (evergreen)' : ' (actu)') + ' : ' + l.length + ' trouvées, ' + gardees.length + ' gardées');
+    gardees.forEach(v => { v.source = 'recherche : ' + q; v.type = evergreen ? 'evergreen' : 'actu'; if (famille || MOTS_FAMILLE.test(v.texte || '')) v.theme = 'famille'; out.push(v); });
+    log('recherche ' + q + (famille ? ' (famille)' : evergreen ? ' (evergreen)' : ' (actu)') + ' : ' + l.length + ' trouvées, ' + gardees.length + ' gardées');
     pause(2, 4);
   });
   return out;
@@ -347,7 +351,9 @@ function principal() {
   const N_FIL = complet ? 50 : 10;
   const N_COMS_AJ = complet ? 10 : 3;
   const N_COMS_AUTRES = complet ? 12 : 3;
-  const recherchesListe = lireListe('recherches.txt', RECHERCHES).slice(0, complet ? 99 : 2);
+  const base = lireListe('recherches.txt', RECHERCHES).slice(0, complet ? 99 : 2);
+  const dejaListe = base.map(x => x.replace(/^(evergreen|famille)\s*:\s*/i, '').toLowerCase());
+  const recherchesListe = base.concat(RECHERCHES_FAMILLE.filter(x => dejaListe.indexOf(x.replace(/^famille\s*:\s*/i, '').toLowerCase()) < 0).slice(0, complet ? 99 : 1));
   const comptesListe = lireListe('comptes.txt', COMPTES).slice(0, complet ? 999 : 1);
 
   safari.activate();
@@ -384,15 +390,17 @@ function principal() {
   const francais = t => /[éèêàùç]/i.test(t || '') || /\b(le|la|les|des|une|est|pour|pas|qui|avec|dans|sur|ça|c'est|on|il|elle)\b/i.test(t || '');
   // « forte » = 100 000 vues ou plus (ou 5 000 likes quand TikTok ne montre pas les vues) : prioritaire
   const forte = v => nombre(v.vues) >= 100000 || nombre(v.likes || v.compteur) >= 5000;
-  [pourToi, abonnements, resultats].concat(Object.keys(comptes).map(c => comptes[c].videos)).forEach(l => l.forEach(v => { v.forte = forte(v); }));
+  [pourToi, abonnements, resultats].concat(Object.keys(comptes).map(c => comptes[c].videos)).forEach(l => l.forEach(v => { v.forte = forte(v); if (MOTS_FAMILLE.test(v.texte || '')) v.theme = 'famille'; }));
   // actu : 2 jours max ; evergreen (recherches marquées) : toutes dates
   const parForce = (a, b) => nombre(b.vues || b.likes || b.compteur) - nombre(a.vues || a.likes || a.compteur);
   const dejaVu = {};
-  const pool = pourToi.concat(abonnements, resultats).filter(v => v.lien && !dejaVu[v.lien] && (dejaVu[v.lien] = 1) && francais(v.texte) && !/chatgpt/i.test(v.compte || '') && (v.type === 'evergreen' || frais(v)));
+  const pool = pourToi.concat(abonnements, resultats).filter(v => v.lien && !dejaVu[v.lien] && (dejaVu[v.lien] = 1) && francais(v.texte) && !/chatgpt/i.test(v.compte || '') && (v.type === 'evergreen' || v.theme === 'famille' || frais(v)));
   // d'abord l'actu fraîche à 100K, puis quelques evergreen seulement
-  const fortesActu = pool.filter(v => v.forte && v.type !== 'evergreen').sort(parForce).slice(0, complet ? 12 : 4);
-  const fortesEver = pool.filter(v => v.forte && v.type === 'evergreen').sort(parForce).slice(0, complet ? 5 : 1);
-  const fortes = fortesActu.concat(fortesEver);
+  const fortesActu = pool.filter(v => v.forte && v.type !== 'evergreen' && v.theme !== 'famille').sort(parForce).slice(0, complet ? 12 : 4);
+  // thème famille : jusqu'à 6 vidéos fortes (toutes dates), puis 3 autres evergreen
+  const fortesFamille = pool.filter(v => v.forte && v.theme === 'famille').sort(parForce).slice(0, complet ? 6 : 1);
+  const fortesEver = pool.filter(v => v.forte && v.type === 'evergreen' && v.theme !== 'famille').sort(parForce).slice(0, complet ? 3 : 1);
+  const fortes = fortesActu.concat(fortesFamille, fortesEver);
   const autres = fortes.concat(pool.filter(v => !v.forte).sort(parForce).slice(0, Math.max(0, N_COMS_AUTRES - fortes.length)));
   Object.keys(comptes).filter(c => c !== 'ajplusfrancais').forEach(c => {
     comptes[c].videos.filter(v => frais(v) && v.forte).sort(parForce).slice(0, 1).forEach(v => autres.push(v));
