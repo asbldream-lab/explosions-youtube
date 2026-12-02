@@ -3,7 +3,8 @@
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC="$DIR/../Resources/main.js"
 BASE="$HOME/Library/Application Support/Veille TikTok"
-MOTEUR="$BASE/Veille TikTok.app"
+# le moteur compilé vit dans son propre dossier (évite de relancer une vieille copie restée dans Application Support)
+MOTEUR="$BASE/moteur/Veille TikTok.app"
 URL="https://raw.githubusercontent.com/asbldream-lab/explosions-youtube/veille-tiktok/main.js"
 mkdir -p "$BASE"
 APP="$(cd "$DIR/../.." && pwd)"
@@ -30,11 +31,16 @@ fi
 rm -f "$TMPL"
 
 # --- compilation (seulement si le script a changé) ---
-if [ ! -d "$MOTEUR" ] || [ "$SRC" -nt "$MOTEUR/Contents/Resources/Scripts/main.scpt" ]; then
+mkdir -p "$BASE/moteur"
+VSRC="$(version "$SRC")"
+# recompile si le moteur manque, si sa version ne correspond pas au script, ou si le script a changé
+if [ ! -d "$MOTEUR" ] || [ "$(cat "$BASE/moteur/version.txt" 2>/dev/null)" != "$VSRC" ] || [ "$SRC" -nt "$MOTEUR/Contents/Resources/Scripts/main.scpt" ]; then
   rm -rf "$MOTEUR"
   if /usr/bin/osacompile -l JavaScript -o "$MOTEUR" "$SRC" 2>>"$BASE/compile.log"; then
     cp "$DIR/../Resources/AppIcon.icns" "$MOTEUR/Contents/Resources/applet.icns" 2>/dev/null
     touch "$MOTEUR"
+    echo "$VSRC" > "$BASE/moteur/version.txt"
+    echo "$(date) : moteur compilé v$VSRC" >> "$BASE/maj.log"
   fi
 fi
 date +%s > "$BASE/lance.txt"
