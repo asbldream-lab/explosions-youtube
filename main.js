@@ -7,11 +7,11 @@ app.includeStandardAdditions = true;
 const HOME = app.systemAttribute('HOME');
 const DOSSIER = HOME + '/Downloads/Veille TikTok';
 // ---------- VERSION : à changer à chaque modification ----------
-const VERSION = '2.4';
+const VERSION = '2.5';
 // ---------- consignes écrites en haut de chaque fichier, pour le coller tel quel dans une IA ----------
 const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) PRIORITÉ D\'ABDEL : les sujets sur les familles immigrées (africaines, maghrébines, comoriennes…) : les clichés, l\'éducation, le mariage, la pression des parents, les privilèges et les injustices entre filles et garçons, entre l\'aîné(e) et le petit dernier. Les vidéos marquées theme = famille en parlent : traite-les à part. 6) Réponds court, en français simple, sans intro ni conclusion.';
 const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets FAMILLE les plus forts (clichés, éducation, injustices filles/garçons ou aîné/petit dernier, mariage), avec les commentaires où les gens racontent leur propre vie ; (b bis) les 2 autres sujets evergreen les plus forts ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner.';
-const CONSIGNES_SUJET = REGLES_COMMUNES + ' TA MISSION : ce fichier rassemble les vidéos TikTok et les commentaires sur UN sujet (voir le champ recherches). Dis-moi (a) combien de vidéos existent, lesquelles ont marché et quels comptes en ont parlé ; (b) ce que disent les commentaires, regroupés par idée, avec les plus likés mot pour mot ; (c) quels angles ont déjà été pris ; (d) un angle drôle et original que personne n\'a fait, avec 3 titres en majuscules ; (e) les faits à vérifier avant de tourner.';
+const CONSIGNES_SUJET = REGLES_COMMUNES + ' TA MISSION : ce fichier rassemble les vidéos TikTok et les commentaires sur UN sujet (voir le champ recherches). Le champ likes = nombre de likes de la vidéo. Les vidéos dont la source commence par « élargi » ont été trouvées grâce aux hashtags des premières vidéos (champ hashtags_elargis) : ignore celles qui ne parlent pas vraiment du sujet. Dis-moi (a) combien de vidéos existent, lesquelles ont marché et quels comptes en ont parlé ; (b) ce que disent les commentaires, regroupés par idée, avec les plus likés mot pour mot ; (c) quels angles ont déjà été pris ; (d) un angle drôle et original que personne n\'a fait, avec 3 titres en majuscules ; (e) les faits à vérifier avant de tourner.';
 const TITRE = 'Veille TikTok v' + VERSION;
 
 // ---------- réglages ----------
@@ -142,9 +142,9 @@ const JS_SUIVANTE = `(function(){
 const JS_RECHERCHE = `JSON.stringify([...document.querySelectorAll('[data-e2e="search_video-item"]')].map(it=>{
  const box=it.parentElement; const a=box.querySelector('a[href*="/video/"]');
  const t=box.innerText.split('\\n').map(s=>s.trim()).filter(s=>s&&s!=='Les plus aimées');
- const compteur=/^[\\d.,]+\\s*[KM]?$/.test(t[0]||'')?t.shift():'';
+ const likes=/^[\\d.,]+\\s*[KM]?$/.test(t[0]||'')?t.shift():'';
  const u=box.querySelector('[data-e2e="search-card-user-unique-id"]');
- return {compteur:compteur,texte:(t[0]||'').slice(0,300),compte:u?u.innerText.trim():'',quand:t.find(s=>/Il y a|^\\d{1,2}-\\d{1,2}/.test(s))||'',lien:a?a.href:''};
+ return {likes:likes,texte:(t[0]||'').slice(0,300),compte:u?u.innerText.trim():'',quand:t.find(s=>/Il y a|^\\d{1,2}-\\d{1,2}/.test(s))||'',lien:a?a.href:''};
 }))`;
 
 const JS_PROFIL = `JSON.stringify([...document.querySelectorAll('[data-e2e="user-post-item"]')].map(it=>{
@@ -234,7 +234,7 @@ function profils(liste, defilements) {
       ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(c), 4);
       for (let i = 0; i < defilements + 1; i++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
       let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
-      l = l.filter(v => (v.lien || '').indexOf('/@' + c + '/') > -1).map(v => dater({ vues: '', likes: v.compteur, texte: v.texte, lien: v.lien, quand: v.quand }));
+      l = l.filter(v => (v.lien || '').indexOf('/@' + c + '/') > -1).map(v => dater({ vues: '', likes: v.likes, texte: v.texte, lien: v.lien, quand: v.quand }));
       out[c] = { abonnes: '', videos: l, via: 'recherche' };
       log('profil ' + c + ' via recherche : ' + l.length);
       pause(2, 4);
@@ -283,35 +283,71 @@ function finir(resume, fichier, titreCourt) {
   }
 }
 
-// ---------- mode « Sujet précis » : toutes dates, les plus likées d'abord, commentaires des 12 plus fortes ----------
+// ---------- mode « Sujet précis » : toutes dates, les plus likées d'abord, puis élargi aux hashtags du sujet ----------
+// hashtags trop vagues : jamais utilisés pour élargir
+const TAGS_BANALS = /^(fyp.*|foryou.*|pourtoi.*|viral.*|tiktok.*|trend.*|xyz.*|fy|fyy|explore.*|capcut|humour|humor|drole|droles|funny|france|francais|français|french|actu|actualite|actualité|actualites|news|info|infos|pov|storytime|blowup|parati|duo|stitch|greenscreen|video|vidéo|abonnetoi|pourvous|algorithme|algo)$/i;
+const ELARGIR = 5;     // nombre de hashtags ajoutés en 2e tour
+const N_COMS_SUJET = 15; // vidéos dont on lit les commentaires
+
+function chercherSujet(q, etiquette, vus, videos, defilements) {
+  ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), 4);
+  for (let k = 0; k < defilements; k++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
+  let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
+  let n = 0;
+  l.forEach(v => { if (v.lien && !vus[v.lien]) { vus[v.lien] = 1; v.source = etiquette + q; videos.push(dater(v)); n++; } });
+  log('sujet « ' + q + ' » : ' + l.length + ' trouvées, ' + n + ' nouvelles');
+  pause(2, 4);
+  return n;
+}
+
+function hashtagsDuSujet(videos, requetes) {
+  const deja = requetes.map(x => x.toLowerCase().replace(/^#/, ''));
+  const compte = {};
+  videos.forEach(v => {
+    const dansCetteVideo = {};
+    ((v.texte || '').match(/#[^\s#]+/g) || []).forEach(h => {
+      const t = h.slice(1).toLowerCase().replace(/[.,!?;:…'"()«»]+$/, '');
+      if (t.length < 3 || TAGS_BANALS.test(t) || dansCetteVideo[t] || deja.indexOf(t) > -1) return;
+      dansCetteVideo[t] = 1; compte[t] = (compte[t] || 0) + 1;
+    });
+  });
+  // un hashtag doit revenir dans au moins 2 vidéos différentes
+  const tags = Object.keys(compte).filter(t => compte[t] >= 2).sort((a, b) => compte[b] - compte[a]).slice(0, ELARGIR);
+  log('hashtags trouvés : ' + JSON.stringify(compte).slice(0, 400) + ' → gardés : ' + tags.join(', '));
+  return tags;
+}
+
 function sujetPrecis(requetes, debut) {
   const vus = {}; const videos = [];
-  phase(0, 35);
+  // 1er tour : tes recherches, en défilant plus loin qu'avant
+  phase(0, 25);
   requetes.forEach((q, i) => {
     progres(i / requetes.length, 'Recherche ' + (i + 1) + '/' + requetes.length + ' : ' + q);
-    ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), 4);
-    for (let k = 0; k < 4; k++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
-    let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
-    let n = 0;
-    l.forEach(v => { if (v.lien && !vus[v.lien]) { vus[v.lien] = 1; v.source = 'sujet : ' + q; videos.push(dater(v)); n++; } });
-    log('sujet « ' + q + ' » : ' + l.length + ' trouvées, ' + n + ' nouvelles');
-    pause(2, 4);
+    chercherSujet(q, 'sujet : ', vus, videos, 6);
   });
-  videos.sort((a, b) => nombre(b.compteur || b.likes) - nombre(a.compteur || a.likes));
-  const top = videos.slice(0, 12);
-  phase(35, 65);
+  const premierTour = videos.length;
+  // 2e tour : les hashtags qui reviennent dans les vidéos trouvées
+  const tags = hashtagsDuSujet(videos, requetes);
+  phase(25, 15);
+  tags.forEach((t, i) => {
+    progres(i / tags.length, 'Élargissement ' + (i + 1) + '/' + tags.length + ' : #' + t);
+    chercherSujet('#' + t, 'élargi : ', vus, videos, 4);
+  });
+  videos.sort((a, b) => nombre(b.likes) - nombre(a.likes));
+  const top = videos.slice(0, N_COMS_SUJET);
+  phase(40, 60);
   const coms = [];
   top.forEach((v, i) => {
     progres(i / Math.max(1, top.length), 'Commentaires ' + (i + 1) + '/' + top.length);
-    const c = commentaires(v.lien); c.source = v.source; c.date_video = v.date_video; c.compte = v.compte; coms.push(c); pause(2, 4);
+    const c = commentaires(v.lien); c.source = v.source; c.date_video = v.date_video; c.compte = v.compte; c.likes_video = v.likes; coms.push(c); pause(2, 4);
   });
   const stamp = debut.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
-  const slug = requetes[0].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 30);
+  const slug = requetes[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 30);
   const fichier = DOSSIER + '/sujet-' + slug + '-' + stamp + '.json';
-  ecrire(fichier, JSON.stringify({ consignes_pour_l_ia: CONSIGNES_SUJET, version: VERSION, mode: 'sujet', date: debut.toISOString(), recherches: requetes, videos: videos, commentaires: coms }, null, 1));
+  ecrire(fichier, JSON.stringify({ consignes_pour_l_ia: CONSIGNES_SUJET, version: VERSION, mode: 'sujet', date: debut.toISOString(), recherches: requetes, hashtags_elargis: tags.map(t => '#' + t), videos: videos, commentaires: coms }, null, 1));
   try { safari.windows.byId(fenetreId).close(); } catch (e) {}
   const minutes = Math.round((new Date() - debut) / 60000);
-  const resume = 'Sujet terminé en ' + minutes + ' min : ' + videos.length + ' vidéos trouvées, commentaires de ' + coms.length + ' vidéos.\n\nFichier : Téléchargements > Veille TikTok > ' + fichier.split('/').pop() + '\nDis à Claude « analyse le sujet ».';
+  const resume = 'Sujet terminé en ' + minutes + ' min : ' + videos.length + ' vidéos trouvées (dont ' + (videos.length - premierTour) + ' grâce aux hashtags' + (tags.length ? ' ' + tags.map(t => '#' + t).join(' ') : '') + '), commentaires de ' + coms.length + ' vidéos.\n\nFichier : Téléchargements > Veille TikTok > ' + fichier.split('/').pop() + '\nDis à Claude « analyse le sujet ».';
   finir(resume, fichier, 'SUJET TERMINÉ');
 }
 
@@ -329,7 +365,7 @@ function principal() {
   app.doShellScript('mkdir -p ' + JSON.stringify(DOSSIER));
   // macOS coupe une fenêtre restée ouverte plus de 2 min (erreur -1712) : on la ferme proprement avant
   let choix = 'Annuler';
-  const MODES = ['Veille complète (environ 20 min)', 'Test rapide (environ 4 min)', 'Sujet précis (recherches + commentaires, environ 8 min)'];
+  const MODES = ['Veille complète (environ 20 min)', 'Test rapide (environ 4 min)', 'Sujet précis (recherches + vidéos proches + commentaires, environ 15 min)'];
   try {
     const r = app.chooseFromList(MODES, { withTitle: TITRE, withPrompt: 'Version ' + VERSION + ' · compte « le roi du nord » dans Safari.\nLaisse la fenêtre Safari tranquille pendant la veille.\n\nQue veux-tu faire ?', defaultItems: [MODES[0]], okButtonName: 'Lancer', cancelButtonName: 'Annuler' });
     if (r && r.length) choix = r[0].indexOf('Veille') === 0 ? 'Veille complète' : r[0].indexOf('Test') === 0 ? 'Test rapide' : 'Sujet précis';
