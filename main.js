@@ -7,7 +7,7 @@ app.includeStandardAdditions = true;
 const HOME = app.systemAttribute('HOME');
 const DOSSIER = HOME + '/Downloads/Veille TikTok';
 // ---------- VERSION : à changer à chaque modification ----------
-const VERSION = '2.5';
+const VERSION = '2.6';
 // ---------- consignes écrites en haut de chaque fichier, pour le coller tel quel dans une IA ----------
 const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) PRIORITÉ D\'ABDEL : les sujets sur les familles immigrées (africaines, maghrébines, comoriennes…) : les clichés, l\'éducation, le mariage, la pression des parents, les privilèges et les injustices entre filles et garçons, entre l\'aîné(e) et le petit dernier. Les vidéos marquées theme = famille en parlent : traite-les à part. 6) Réponds court, en français simple, sans intro ni conclusion.';
 const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets FAMILLE les plus forts (clichés, éducation, injustices filles/garçons ou aîné/petit dernier, mariage), avec les commentaires où les gens racontent leur propre vie ; (b bis) les 2 autres sujets evergreen les plus forts ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner.';
@@ -102,8 +102,30 @@ function ouvrir(url, attente) {
   bandeau();
 }
 
+// ouverture rapide : on attend l'élément voulu au lieu d'une pause fixe
+function ouvrirVite(url, sel, max) {
+  onglet().url = url;
+  delay(1);
+  for (let i = 0; i < 20; i++) { if (js('document.readyState') === 'complete') break; delay(0.5); }
+  js(JS_MUET);
+  const ok = attendre(sel, max || 10);
+  js(JS_MUET); bandeau();
+  return ok;
+}
+// défilement rapide : on redescend dès que de nouvelles vidéos sont arrivées, on s'arrête quand plus rien ne vient
+function defiler(sel, max) {
+  let n = compte(sel);
+  for (let k = 0; k < max; k++) {
+    js('window.scrollBy(0, 2200)');
+    let plus = false;
+    for (let t = 0; t < 8; t++) { delay(0.4); const m = compte(sel); if (m > n) { n = m; plus = true; break; } }
+    if (!plus) break;
+    delay(0.6);
+  }
+  return n;
+}
 function compte(sel) { return parseInt(js('document.querySelectorAll(' + JSON.stringify(sel) + ').length') || '0', 10) || 0; }
-function attendre(sel, secondes) { for (let i = 0; i < secondes; i++) { if (compte(sel) > 0) return true; delay(1); } return false; }
+function attendre(sel, secondes) { for (let i = 0; i < secondes * 2; i++) { if (compte(sel) > 0) return true; delay(0.5); } return false; }
 function diag(etiquette) {
   log('DIAG ' + etiquette + ' ' + js(`JSON.stringify({url:location.href,titre:document.title.slice(0,80),largeur:innerWidth,
    e2e:[...new Set([...document.querySelectorAll('[data-e2e]')].map(e=>e.getAttribute('data-e2e')))].slice(0,80),
@@ -191,7 +213,7 @@ function fil(url, n, source) {
     if (vides === 3 || vides === 8) diag(source + ' vide (' + r.slice(0, 80) + ')');
     if (vides > 12) { log(source + ' : bloqué, arrêt'); break; }
     const av = js(JS_SUIVANTE); if (i < 3) log(source + ' avance : ' + av);
-    pause(2, 3.5);
+    pause(1.3, 2);
   }
   log(source + ' : ' + out.length + ' vidéos dont ' + out.filter(frais).length + ' de moins de ' + ACTU_JOURS_MAX + ' jours');
   return out;
@@ -204,15 +226,15 @@ function recherches(liste, defilements) {
     const famille = /^famille\s*:/i.test(ligne);
     const evergreen = famille || /^evergreen\s*:/i.test(ligne);
     const q = ligne.replace(/^(evergreen|famille)\s*:\s*/i, '');
-    ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), 4);
+    ouvrirVite('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), SEL_RECHERCHE, 10);
     // l'actu demande plus de défilement, car on jette tout ce qui a plus de 2 jours
-    for (let i = 0; i < (evergreen ? defilements : defilements * 2); i++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
+    defiler(SEL_RECHERCHE, evergreen ? defilements : defilements * 2);
     let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
     l.forEach(dater);
     const gardees = evergreen ? l : l.filter(frais);
     gardees.forEach(v => { v.source = 'recherche : ' + q; v.type = evergreen ? 'evergreen' : 'actu'; if (famille || MOTS_FAMILLE.test(v.texte || '')) v.theme = 'famille'; out.push(v); });
     log('recherche ' + q + (famille ? ' (famille)' : evergreen ? ' (evergreen)' : ' (actu)') + ' : ' + l.length + ' trouvées, ' + gardees.length + ' gardées');
-    pause(2, 4);
+    pause(0.5, 1);
   });
   return out;
 }
@@ -231,24 +253,24 @@ function profils(liste, defilements) {
     if (!ok) {
       profils.bloques = true;
       // repli : la recherche TikTok, en ne gardant que les vidéos de ce compte
-      ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(c), 4);
-      for (let i = 0; i < defilements + 1; i++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
+      ouvrirVite('https://www.tiktok.com/search/video?q=' + encodeURIComponent(c), SEL_RECHERCHE, 10);
+      defiler(SEL_RECHERCHE, defilements + 1);
       let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
       l = l.filter(v => (v.lien || '').indexOf('/@' + c + '/') > -1).map(v => dater({ vues: '', likes: v.likes, texte: v.texte, lien: v.lien, quand: v.quand }));
       out[c] = { abonnes: '', videos: l, via: 'recherche' };
       log('profil ' + c + ' via recherche : ' + l.length);
-      pause(2, 4);
+      pause(0.5, 1);
       return;
     }
     const vus = {};
     for (let i = 0; i <= defilements; i++) {
       let l = []; try { l = JSON.parse(js(JS_PROFIL) || '[]'); } catch (e) {}
       l.forEach(v => { if (v.lien && !vus[v.lien]) vus[v.lien] = v; });
-      js('window.scrollBy(0, 2500)'); pause(2, 3);
+      js('window.scrollBy(0, 2500)'); pause(1, 1.5);
     }
     out[c] = { abonnes: js(JS_ABONNES), videos: Object.values(vus).map(dater) };
     log('profil ' + c + ' : ' + out[c].videos.length);
-    pause(2, 4);
+    pause(0.5, 1);
   });
   return out;
 }
@@ -265,6 +287,34 @@ function commentaires(lien) {
     if (!attendre('[data-e2e="comment-level-1"]', 8) && !commentaires.diag) { commentaires.diag = 1; diag('commentaires'); }
   }
   try { const r = JSON.parse(js(JS_COMS) || '{}'); r.lien = lien; return r; } catch (e) { return { lien: lien, commentaires: [] }; }
+}
+
+// ---------- commentaires rapides : demandés directement à TikTok depuis la page, sans ouvrir la vidéo ----------
+// (si TikTok refuse, on repasse à l'ancienne méthode, plus lente)
+const SEL_RECHERCHE = '[data-e2e="search_video-item"]';
+function jsApiComs(id) {
+  return `(function(){try{const x=new XMLHttpRequest();x.open('GET','/api/comment/list/?aid=1988&app_language=fr&count=50&cursor=0&aweme_id=${id}',false);x.send();
+ if(x.status!==200) return JSON.stringify({erreur:'statut '+x.status});
+ if(!x.responseText) return JSON.stringify({erreur:'réponse vide'});
+ const d=JSON.parse(x.responseText);
+ return JSON.stringify({total:d.total||0,commentaires:(d.comments||[]).map(c=>({texte:(c.text||'').replace(/\\s+/g,' ').slice(0,250),likes:c.digg_count||0,reponses:c.reply_comment_total||0}))});
+}catch(e){return JSON.stringify({erreur:String(e).slice(0,100)});}})()`;
+}
+function commentairesRapides(lien) {
+  const m = /\/video\/(\d+)/.exec(lien || '');
+  if (m && !commentairesRapides.refus) {
+    if (!/tiktok\.com/.test(js('location.hostname'))) ouvrirVite('https://www.tiktok.com/', 'body', 5);
+    let r = {}; try { r = JSON.parse(js(jsApiComs(m[1])) || '{}'); } catch (e) { r = { erreur: 'lecture' }; }
+    if (r.commentaires && r.commentaires.length) {
+      r.commentaires.sort((a, b) => b.likes - a.likes);
+      pause(0.3, 0.8);
+      return { lien: lien, total_commentaires: r.total, commentaires: r.commentaires.slice(0, 20), methode: 'rapide' };
+    }
+    log('commentaires rapides impossibles (' + (r.erreur || '0 commentaire') + ') : ' + lien);
+    if (r.erreur) { commentairesRapides.echecs = (commentairesRapides.echecs || 0) + 1; if (commentairesRapides.echecs >= 2) { commentairesRapides.refus = true; log('→ TikTok refuse la méthode rapide, retour à la méthode lente'); } }
+    if (!r.erreur) return { lien: lien, total_commentaires: r.total || 0, commentaires: [], methode: 'rapide' };
+  }
+  const c = commentaires(lien); c.methode = 'lente'; pause(1.5, 3); return c;
 }
 
 // ---------- programme ----------
@@ -290,13 +340,13 @@ const ELARGIR = 5;     // nombre de hashtags ajoutés en 2e tour
 const N_COMS_SUJET = 15; // vidéos dont on lit les commentaires
 
 function chercherSujet(q, etiquette, vus, videos, defilements) {
-  ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), 4);
-  for (let k = 0; k < defilements; k++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
+  ouvrirVite('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), SEL_RECHERCHE, 10);
+  defiler(SEL_RECHERCHE, defilements);
   let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
   let n = 0;
   l.forEach(v => { if (v.lien && !vus[v.lien]) { vus[v.lien] = 1; v.source = etiquette + q; videos.push(dater(v)); n++; } });
   log('sujet « ' + q + ' » : ' + l.length + ' trouvées, ' + n + ' nouvelles');
-  pause(2, 4);
+  pause(0.5, 1);
   return n;
 }
 
@@ -339,7 +389,7 @@ function sujetPrecis(requetes, debut) {
   const coms = [];
   top.forEach((v, i) => {
     progres(i / Math.max(1, top.length), 'Commentaires ' + (i + 1) + '/' + top.length);
-    const c = commentaires(v.lien); c.source = v.source; c.date_video = v.date_video; c.compte = v.compte; c.likes_video = v.likes; coms.push(c); pause(2, 4);
+    const c = commentairesRapides(v.lien); c.source = v.source; c.date_video = v.date_video; c.compte = v.compte; c.likes_video = v.likes; c.texte = c.texte || v.texte; coms.push(c);
   });
   const stamp = debut.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
   const slug = requetes[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 30);
@@ -365,7 +415,7 @@ function principal() {
   app.doShellScript('mkdir -p ' + JSON.stringify(DOSSIER));
   // macOS coupe une fenêtre restée ouverte plus de 2 min (erreur -1712) : on la ferme proprement avant
   let choix = 'Annuler';
-  const MODES = ['Veille complète (environ 20 min)', 'Test rapide (environ 4 min)', 'Sujet précis (recherches + vidéos proches + commentaires, environ 15 min)'];
+  const MODES = ['Veille complète (environ 10 min)', 'Test rapide (environ 2 min)', 'Sujet précis (recherches + vidéos proches + commentaires, environ 4 min)'];
   try {
     const r = app.chooseFromList(MODES, { withTitle: TITRE, withPrompt: 'Version ' + VERSION + ' · compte « le roi du nord » dans Safari.\nLaisse la fenêtre Safari tranquille pendant la veille.\n\nQue veux-tu faire ?', defaultItems: [MODES[0]], okButtonName: 'Lancer', cancelButtonName: 'Annuler' });
     if (r && r.length) choix = r[0].indexOf('Veille') === 0 ? 'Veille complète' : r[0].indexOf('Test') === 0 ? 'Test rapide' : 'Sujet précis';
@@ -448,9 +498,9 @@ function principal() {
   phase(72, 28);
   const totalComs = aj.length + autres.length; let faitsComs = 0;
   const avance = () => { faitsComs++; progres(faitsComs / Math.max(1, totalComs), 'Commentaires ' + faitsComs + '/' + totalComs); };
-  aj.forEach(v => { avance(); const c = commentaires(v.lien); c.vues = v.vues; coms.ajplus.push(c); pause(2, 4); });
+  aj.forEach(v => { avance(); const c = commentairesRapides(v.lien); c.vues = v.vues; c.texte = c.texte || v.texte; coms.ajplus.push(c); });
   const faits = {};
-  autres.forEach(v => { if (faits[v.lien]) return; faits[v.lien] = 1; avance(); const c = commentaires(v.lien); c.source = v.source || 'compte'; coms.autres.push(c); pause(2, 4); });
+  autres.forEach(v => { if (faits[v.lien]) return; faits[v.lien] = 1; avance(); const c = commentairesRapides(v.lien); c.source = v.source || 'compte'; c.texte = c.texte || v.texte; c.likes_video = c.likes_video || v.likes || v.vues; coms.autres.push(c); });
 
   const stamp = debut.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
   const fichier = DOSSIER + '/' + stamp + '.json';
