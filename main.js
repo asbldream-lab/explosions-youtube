@@ -7,11 +7,11 @@ app.includeStandardAdditions = true;
 const HOME = app.systemAttribute('HOME');
 const DOSSIER = HOME + '/Downloads/Veille TikTok';
 // ---------- VERSION : à changer à chaque modification ----------
-const VERSION = '2.6';
+const VERSION = '2.7';
 // ---------- consignes écrites en haut de chaque fichier, pour le coller tel quel dans une IA ----------
 const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) PRIORITÉ D\'ABDEL : les sujets sur les familles immigrées (africaines, maghrébines, comoriennes…) : les clichés, l\'éducation, le mariage, la pression des parents, les privilèges et les injustices entre filles et garçons, entre l\'aîné(e) et le petit dernier. Les vidéos marquées theme = famille en parlent : traite-les à part. 6) Réponds court, en français simple, sans intro ni conclusion.';
-const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets FAMILLE les plus forts (clichés, éducation, injustices filles/garçons ou aîné/petit dernier, mariage), avec les commentaires où les gens racontent leur propre vie ; (b bis) les 2 autres sujets evergreen les plus forts ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner.';
-const CONSIGNES_SUJET = REGLES_COMMUNES + ' TA MISSION : ce fichier rassemble les vidéos TikTok et les commentaires sur UN sujet (voir le champ recherches). Le champ likes = nombre de likes de la vidéo. Les vidéos dont la source commence par « élargi » ont été trouvées grâce aux hashtags des premières vidéos (champ hashtags_elargis) : ignore celles qui ne parlent pas vraiment du sujet. Dis-moi (a) combien de vidéos existent, lesquelles ont marché et quels comptes en ont parlé ; (b) ce que disent les commentaires, regroupés par idée, avec les plus likés mot pour mot ; (c) quels angles ont déjà été pris ; (d) un angle drôle et original que personne n\'a fait, avec 3 titres en majuscules ; (e) les faits à vérifier avant de tourner.';
+const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets FAMILLE les plus forts (clichés, éducation, injustices filles/garçons ou aîné/petit dernier, mariage), avec les commentaires où les gens racontent leur propre vie ; (b bis) les 2 autres sujets evergreen les plus forts ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner. BRANCHE AJ+ FRANÇAIS (obligatoire) : le champ analyse_ajplus résume les dernières vidéos du compte TikTok d\'AJ+ français (vues ou likes habituels, celles qui ont cartonné, celles qui ont fait un flop). Commence ta réponse par 3 lignes : ce qui marche en ce moment sur AJ+ français, ce qui ne marche pas, et la leçon. Puis, pour CHAQUE sujet que tu proposes, ajoute une ligne « Potentiel AJ+ français : fort / moyen / faible » avec une phrase qui le justifie en le comparant à une vidéo précise d\'AJ+ (un top ou un flop).';
+const CONSIGNES_SUJET = REGLES_COMMUNES + ' TA MISSION : ce fichier rassemble les vidéos TikTok et les commentaires sur UN sujet (voir le champ recherches). Le champ likes = nombre de likes de la vidéo. Les vidéos dont la source commence par « élargi » ont été trouvées grâce aux hashtags des premières vidéos (champ hashtags_elargis) : ignore celles qui ne parlent pas vraiment du sujet. Dis-moi (a) combien de vidéos existent, lesquelles ont marché et quels comptes en ont parlé ; (b) ce que disent les commentaires, regroupés par idée, avec les plus likés mot pour mot ; (c) quels angles ont déjà été pris ; (d) un angle drôle et original que personne n\'a fait, avec 3 titres en majuscules ; (e) les faits à vérifier avant de tourner. BRANCHE AJ+ FRANÇAIS (obligatoire) : le champ analyse_ajplus résume les dernières vidéos du compte TikTok d\'AJ+ français (vues ou likes habituels, celles qui ont cartonné, celles qui ont fait un flop). Commence ta réponse par 3 lignes : ce qui marche en ce moment sur AJ+ français, ce qui ne marche pas, et la leçon. Puis, pour CHAQUE sujet que tu proposes, ajoute une ligne « Potentiel AJ+ français : fort / moyen / faible » avec une phrase qui le justifie en le comparant à une vidéo précise d\'AJ+ (un top ou un flop).';
 const TITRE = 'Veille TikTok v' + VERSION;
 
 // ---------- réglages ----------
@@ -319,6 +319,25 @@ function commentairesRapides(lien) {
 
 // ---------- programme ----------
 // ---------- fin bien visible : son, programme au premier plan, fichier montré, fenêtre qui reste jusqu'au clic ----------
+// ---------- analyse du compte AJ+ français : ce qui cartonne et ce qui fait un flop ----------
+function analyseAJ(infos) {
+  const vids = ((infos && infos.videos) || []).filter(v => v.lien);
+  const mesure = v => nombre(v.vues) || nombre(v.likes);
+  const unite = vids.some(v => nombre(v.vues) > 0) ? 'vues' : 'likes';
+  const valeurs = vids.map(mesure).filter(x => x > 0).sort((a, b) => a - b);
+  if (!valeurs.length) { log('analyse AJ+ : aucune vidéo lue'); return { erreur: 'compte AJ+ français pas lu cette fois', videos: [] }; }
+  const mediane = valeurs[Math.floor(valeurs.length / 2)];
+  const fiche = v => ({ [unite]: mesure(v), fois_la_normale: Math.round(mesure(v) / mediane * 10) / 10, texte: v.texte, date_video: v.date_video, lien: v.lien });
+  const tries = vids.filter(v => mesure(v) > 0).sort((a, b) => mesure(b) - mesure(a));
+  const r = {
+    compte: '@ajplusfrancais', abonnes: (infos && infos.abonnes) || '', mesure: unite, videos_analysees: tries.length, mediane: mediane,
+    tops: tries.filter(v => mesure(v) >= mediane * 1.5).slice(0, 6).map(fiche),
+    flops: tries.filter(v => mesure(v) <= mediane * 0.6).slice(-6).reverse().map(fiche)
+  };
+  log('analyse AJ+ : ' + tries.length + ' vidéos, médiane ' + mediane + ' ' + unite + ', ' + r.tops.length + ' tops, ' + r.flops.length + ' flops');
+  return r;
+}
+
 function finir(resume, fichier, titreCourt) {
   log('Terminé : ' + resume.replace(/\n+/g, ' '));
   try { app.doShellScript('afplay /System/Library/Sounds/Glass.aiff > /dev/null 2>&1 &'); } catch (e) {}
@@ -391,10 +410,13 @@ function sujetPrecis(requetes, debut) {
     progres(i / Math.max(1, top.length), 'Commentaires ' + (i + 1) + '/' + top.length);
     const c = commentairesRapides(v.lien); c.source = v.source; c.date_video = v.date_video; c.compte = v.compte; c.likes_video = v.likes; c.texte = c.texte || v.texte; coms.push(c);
   });
+  // retour sur le compte AJ+ français pour la branche « potentiel AJ+ »
+  progres(1, 'Analyse du compte AJ+ français');
+  const aj = analyseAJ(profils(['ajplusfrancais'], 2)['ajplusfrancais']);
   const stamp = debut.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
   const slug = requetes[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 30);
   const fichier = DOSSIER + '/sujet-' + slug + '-' + stamp + '.json';
-  ecrire(fichier, JSON.stringify({ consignes_pour_l_ia: CONSIGNES_SUJET, version: VERSION, mode: 'sujet', date: debut.toISOString(), recherches: requetes, hashtags_elargis: tags.map(t => '#' + t), videos: videos, commentaires: coms }, null, 1));
+  ecrire(fichier, JSON.stringify({ consignes_pour_l_ia: CONSIGNES_SUJET, version: VERSION, mode: 'sujet', date: debut.toISOString(), recherches: requetes, analyse_ajplus: aj, hashtags_elargis: tags.map(t => '#' + t), videos: videos, commentaires: coms }, null, 1));
   try { safari.windows.byId(fenetreId).close(); } catch (e) {}
   const minutes = Math.round((new Date() - debut) / 60000);
   const resume = 'Sujet terminé en ' + minutes + ' min : ' + videos.length + ' vidéos trouvées (dont ' + (videos.length - premierTour) + ' grâce aux hashtags' + (tags.length ? ' ' + tags.map(t => '#' + t).join(' ') : '') + '), commentaires de ' + coms.length + ' vidéos.\n\nFichier : Téléchargements > Veille TikTok > ' + fichier.split('/').pop() + '\nDis à Claude « analyse le sujet ».';
@@ -504,7 +526,7 @@ function principal() {
 
   const stamp = debut.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
   const fichier = DOSSIER + '/' + stamp + '.json';
-  ecrire(fichier, JSON.stringify({ consignes_pour_l_ia: CONSIGNES_VEILLE, version: VERSION, date: debut.toISOString(), mode: complet ? 'complet' : 'test', pour_toi: pourToi, abonnements: abonnements, recherches: resultats, comptes: comptes, commentaires: coms }, null, 1));
+  ecrire(fichier, JSON.stringify({ consignes_pour_l_ia: CONSIGNES_VEILLE, version: VERSION, date: debut.toISOString(), mode: complet ? 'complet' : 'test', analyse_ajplus: analyseAJ(comptes['ajplusfrancais']), pour_toi: pourToi, abonnements: abonnements, recherches: resultats, comptes: comptes, commentaires: coms }, null, 1));
   try { safari.windows.byId(fenetreId).close(); } catch (e) {}
   const minutes = Math.round((new Date() - debut) / 60000);
   const resume = 'Veille terminée en ' + minutes + ' min.\n\n' +
