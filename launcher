@@ -35,6 +35,9 @@ mkdir -p "$BASE/moteur"
 VSRC="$(version "$SRC")"
 # recompile si le moteur manque, si sa version ne correspond pas au script, ou si le script a changé
 if [ ! -d "$MOTEUR" ] || [ "$(cat "$BASE/moteur/version.txt" 2>/dev/null)" != "$VSRC" ] || [ "$SRC" -nt "$MOTEUR/Contents/Resources/Scripts/main.scpt" ]; then
+  # une ancienne version encore ouverte reprendrait la main : on la ferme avant
+  /usr/bin/pkill -f "Application Support/Veille TikTok/.*Veille TikTok.app/Contents/MacOS/" 2>/dev/null && sleep 1
+  rm -rf "$BASE/Veille TikTok.app"
   rm -rf "$MOTEUR"
   if /usr/bin/osacompile -l JavaScript -o "$MOTEUR" "$SRC" 2>>"$BASE/compile.log"; then
     cp "$DIR/../Resources/AppIcon.icns" "$MOTEUR/Contents/Resources/applet.icns" 2>/dev/null
