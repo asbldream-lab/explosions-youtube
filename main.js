@@ -7,11 +7,12 @@ app.includeStandardAdditions = true;
 const HOME = app.systemAttribute('HOME');
 const DOSSIER = HOME + '/Downloads/Veille TikTok';
 // ---------- VERSION : à changer à chaque modification ----------
-const VERSION = '2.9';
+const VERSION = '3.0';
 // ---------- consignes écrites en haut de chaque fichier, pour le coller tel quel dans une IA ----------
 const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) PRIORITÉ D\'ABDEL : les sujets sur les familles immigrées (africaines, maghrébines, comoriennes…) : les clichés, l\'éducation, le mariage, la pression des parents, les privilèges et les injustices entre filles et garçons, entre l\'aîné(e) et le petit dernier. Les vidéos marquées theme = famille en parlent : traite-les à part. 6) Réponds court, en français simple, sans intro ni conclusion.';
 const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets FAMILLE les plus forts (clichés, éducation, injustices filles/garçons ou aîné/petit dernier, mariage), avec les commentaires où les gens racontent leur propre vie ; (b bis) les 2 autres sujets evergreen les plus forts ; (a bis) les PÉPITES (champ pepites) : des vidéos de moins d\'une semaine avec peu de likes mais énormément de commentaires, donc un débat qui démarre et un succès possible dans les jours qui viennent ; pour chacune : de quoi les gens se disputent, les deux camps avec leurs commentaires les plus likés, et si le sujet peut exploser ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner. BRANCHE AJ+ FRANÇAIS (obligatoire) : le champ analyse_ajplus résume les dernières vidéos du compte TikTok d\'AJ+ français (vues ou likes habituels, celles qui ont cartonné, celles qui ont fait un flop). Commence ta réponse par 3 lignes : ce qui marche en ce moment sur AJ+ français, ce qui ne marche pas, et la leçon. Puis, pour CHAQUE sujet que tu proposes, ajoute une ligne « Potentiel AJ+ français : fort / moyen / faible » avec une phrase qui le justifie en le comparant à une vidéo précise d\'AJ+ (un top ou un flop).';
 const CONSIGNES_SUJET = REGLES_COMMUNES + ' TA MISSION : ce fichier rassemble les vidéos TikTok et les commentaires sur UN sujet (voir le champ recherches). Le champ likes = nombre de likes de la vidéo. Les vidéos dont la source commence par « élargi » ont été trouvées grâce aux hashtags des premières vidéos (champ hashtags_elargis) : ignore celles qui ne parlent pas vraiment du sujet. Dis-moi (a) combien de vidéos existent, lesquelles ont marché et quels comptes en ont parlé ; (b) ce que disent les commentaires, regroupés par idée, avec les plus likés mot pour mot ; (c) quels angles ont déjà été pris ; (d) un angle drôle et original que personne n\'a fait, avec 3 titres en majuscules ; (e) les faits à vérifier avant de tourner. BRANCHE AJ+ FRANÇAIS (obligatoire) : le champ analyse_ajplus résume les dernières vidéos du compte TikTok d\'AJ+ français (vues ou likes habituels, celles qui ont cartonné, celles qui ont fait un flop). Commence ta réponse par 3 lignes : ce qui marche en ce moment sur AJ+ français, ce qui ne marche pas, et la leçon. Puis, pour CHAQUE sujet que tu proposes, ajoute une ligne « Potentiel AJ+ français : fort / moyen / faible » avec une phrase qui le justifie en le comparant à une vidéo précise d\'AJ+ (un top ou un flop).';
+const CONSIGNES_ECLAIR = REGLES_COMMUNES + ' TA MISSION : ce fichier est une veille ÉCLAIR, lancée plusieurs fois par jour pour repérer les sujets AVANT qu\'ils explosent. Le champ alertes contient les vidéos qui touchent l\'ADN d\'AJ+ français (islam, racisme, CNews, extrême droite, police, immigration, Gaza…) ET qui accélèrent (likes_par_heure ou coms_par_heure depuis le passage précédent, ou likes_par_heure_moyenne depuis la publication) OU qui déclenchent un débat (ratio = commentaires pour 100 likes, une vidéo normale fait 1 à 3). Pour CHAQUE alerte, donne : le sujet en une phrase, pourquoi ça va exploser, les deux camps avec leurs commentaires les plus likés, un angle pour Abdel, 3 titres en majuscules, et ton verdict en gros : « À TOURNER AUJOURD\'HUI » ou « À SURVEILLER ». Puis, en 3 lignes maximum, les vidéos du champ a_surveiller qui méritent d\'être suivies. Si plusieurs vidéos parlent du même sujet, regroupe-les : plusieurs comptes sur le même sujet en moins de 24 h = le sujet monte.';
 const TITRE = 'Veille TikTok v' + VERSION;
 
 // ---------- réglages ----------
@@ -462,6 +463,83 @@ function sujetPrecis(requetes, debut) {
   finir(resume, fichier, 'SUJET TERMINÉ');
 }
 
+// ---------- VEILLE ÉCLAIR : repérer les pépites avant tout le monde ----------
+// recherches courtes (modifiables dans Téléchargements > Veille TikTok > recherches-eclair.txt)
+const RECHERCHES_ECLAIR = ['polémique', 'polémique cnews', 'cnews', 'tendance actu', 'buzz france', 'halal', 'musulmans france', 'racisme', 'extrême droite', 'violences policières', 'immigration'];
+// comptes « sentinelles » qui reprennent les polémiques en premier (modifiables dans sentinelles.txt)
+const SENTINELLES = ['flashinfosoff'];
+// ADN d'AJ+ français : ce qui cartonne chez eux
+const ADN_AJ = /(islam|musulman|halal|voile|hijab|abaya|mosqu[ée]e|ramadan|a[iï]d\b|cnews|praud|zemmour|bardella|le pen|\brn\b|reconqu[êe]te|extr[êe]me[- ]droite|ultra ?droite|facho|racis|discrimin|police|policier|bavure|faci[eè]s|immigr|migrant|sans[- ]papiers|titre de s[ée]jour|naturalisation|retailleau|banlieue|quartiers?\b|gaza|palestin|isra[ëe]l|colonis|double standard|deux poids|arabe|\bnoirs?\b|africain|maghr[ée]bin|alg[ée]ri|maroc|s[ée]n[ée]gal|comor)/i;
+const ECLAIR_VITE = 300;          // 300 likes par heure ou plus = ça accélère
+const ECLAIR_MAX_LIKES = 200000;  // au-dessus, le sujet a déjà explosé
+const ECLAIR_VERIF_MAX = 40;      // vidéos dont on demande le total de commentaires
+function enFrancais(t) { return /[éèêàùç]/i.test(t || '') || /\b(le|la|les|des|une|est|pour|pas|qui|avec|dans|sur|ça|c'est|on|il|elle)\b/i.test(t || ''); }
+function lireJSON(chemin, defaut) {
+  try { const ns = $.NSString.stringWithContentsOfFileEncodingError(chemin, $.NSUTF8StringEncoding, null); return ns && !ns.isNil() ? JSON.parse(ns.js) : defaut; } catch (e) { return defaut; }
+}
+
+function eclair(debut) {
+  const vus = {}; const videos = [];
+  const liste = lireListe('recherches-eclair.txt', RECHERCHES_ECLAIR);
+  const sentinelles = lireListe('sentinelles.txt', SENTINELLES);
+  phase(0, 40);
+  liste.forEach((q, i) => { progres(i / liste.length, 'Éclair ' + (i + 1) + '/' + liste.length + ' : ' + q); chercherSujet(q, 'éclair : ', vus, videos, 1); });
+  phase(40, 15);
+  const sent = profils(sentinelles, 1);
+  Object.keys(sent).forEach(c => (sent[c].videos || []).forEach(v => { if (v.lien && !vus[v.lien]) { vus[v.lien] = 1; v.source = 'sentinelle : @' + c; v.compte = v.compte || c; videos.push(v); } }));
+  const recentes = videos.filter(v => v.age_jours !== null && v.age_jours !== undefined && v.age_jours <= PEPITE_JOURS_MAX && enFrancais(v.texte));
+  recentes.forEach(v => { v.adn_aj = ADN_AJ.test(v.texte || ''); });
+  // d'abord l'ADN AJ+, puis les plus récentes
+  recentes.sort((a, b) => (b.adn_aj ? 1 : 0) - (a.adn_aj ? 1 : 0) || a.age_jours - b.age_jours);
+  const fichierHist = DOSSIER + '/historique.json';
+  const hist = lireJSON(fichierHist, {});
+  const maintenant = Date.now();
+  phase(55, 30);
+  let demandes = 0; let dejaVues = 0;
+  recentes.forEach((v, i) => {
+    progres(i / Math.max(1, recentes.length), 'Vitesse et commentaires ' + (i + 1) + '/' + recentes.length);
+    const likes = nombre(v.likes), vues = nombre(v.vues);
+    if (!v.coms && demandes < ECLAIR_VERIF_MAX) { demandes++; const t = totalComsRapide(v.lien); if (t !== null) v.coms = String(t); pause(0.2, 0.4); }
+    const coms = nombre(v.coms);
+    const avant = (hist[v.lien] || []).slice(-1)[0];
+    if (avant) {
+      dejaVues++;
+      const h = Math.max(0.25, (maintenant - avant.t) / 3600000);
+      v.depuis_le_passage_precedent = Math.round(h * 10) / 10 + ' h';
+      v.likes_par_heure = Math.round((likes - avant.likes) / h);
+      if (coms && avant.coms) v.coms_par_heure = Math.round((coms - avant.coms) / h);
+      if (vues && avant.vues) v.vues_par_heure = Math.round((vues - avant.vues) / h);
+    }
+    v.likes_par_heure_moyenne = Math.round(likes / Math.max(0.5, v.age_jours * 24));
+    v.ratio = likes && coms ? Math.round(coms / likes * 1000) / 10 : 0; // commentaires pour 100 likes
+    const vite = avant ? (v.likes_par_heure || 0) >= ECLAIR_VITE : (v.age_jours <= 1 && v.likes_par_heure_moyenne >= ECLAIR_VITE);
+    const debat = coms >= PEPITE_MIN_COMS && v.ratio >= PEPITE_RATIO * 100;
+    v.score = Math.round(v.ratio * Math.log10(10 + coms) + (avant ? Math.max(0, v.likes_par_heure) : v.likes_par_heure_moyenne) / 50 + (v.adn_aj ? 30 : 0));
+    v.alerte = v.adn_aj && (vite || debat) && likes < ECLAIR_MAX_LIKES;
+    hist[v.lien] = (hist[v.lien] || []).concat([{ t: maintenant, likes: likes, coms: coms, vues: vues }]).slice(-12);
+  });
+  // on oublie ce qui n'a pas été revu depuis 8 jours
+  Object.keys(hist).forEach(k => { const l = hist[k]; if (!l.length || maintenant - l[l.length - 1].t > 8 * 86400000) delete hist[k]; });
+  ecrire(fichierHist, JSON.stringify(hist));
+  const fiche = v => ({ score: v.score, likes: v.likes, vues: v.vues, commentaires: v.coms, ratio: v.ratio, likes_par_heure: v.likes_par_heure, coms_par_heure: v.coms_par_heure, vues_par_heure: v.vues_par_heure, depuis_le_passage_precedent: v.depuis_le_passage_precedent, likes_par_heure_moyenne: v.likes_par_heure_moyenne, adn_aj: v.adn_aj, date_video: v.date_video, age_jours: v.age_jours, compte: v.compte, texte: v.texte, source: v.source, lien: v.lien });
+  const alertes = recentes.filter(v => v.alerte).sort((a, b) => b.score - a.score);
+  const aSurveiller = recentes.filter(v => !v.alerte).sort((a, b) => b.score - a.score).slice(0, 15);
+  phase(85, 15);
+  const coms = [];
+  alertes.slice(0, 6).forEach((v, i) => { progres(i / 6, 'Commentaires des alertes ' + (i + 1)); const c = commentairesRapides(v.lien); c.texte = v.texte; coms.push(c); });
+  log('éclair : ' + videos.length + ' vidéos, ' + dejaVues + ' déjà vues au passage précédent, ' + recentes.length + ' récentes, ' + demandes + ' totaux demandés, ' + alertes.length + ' alertes, historique ' + Object.keys(hist).length);
+  const stamp = debut.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
+  const resumeNom = alertes.length ? (alertes[0].texte || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-+$/, '') : 'rien-de-chaud';
+  const fichier = DOSSIER + '/eclair-' + resumeNom + '-' + stamp + '.json';
+  ecrire(fichier, JSON.stringify({ consignes_pour_l_ia: CONSIGNES_ECLAIR, version: VERSION, mode: 'éclair', date: debut.toISOString(), alertes: alertes.map(fiche), a_surveiller: aSurveiller.map(fiche), commentaires_des_alertes: coms }, null, 1));
+  try { safari.windows.byId(fenetreId).close(); } catch (e) {}
+  const minutes = Math.round((new Date() - debut) / 60000);
+  const premier = !dejaVues ? '\n\n(Premier passage : la vitesse exacte sera mesurée à partir du prochain.)' : '';
+  const resume = (alertes.length ? '🔥 ' + alertes.length + ' ALERTE(S) :\n' + alertes.slice(0, 3).map(v => '• ' + (v.texte || '').slice(0, 90)).join('\n') : 'Rien de chaud pour l\'instant.') +
+    '\n\nÉclair terminé en ' + minutes + ' min : ' + recentes.length + ' vidéos récentes analysées.' + premier + '\n\nFichier : Téléchargements > Veille TikTok > ' + fichier.split('/').pop() + '\nDis à Claude « analyse l\'éclair ».';
+  finir(resume, fichier, alertes.length ? '🔥 ' + alertes.length + ' ALERTE(S)' : 'ÉCLAIR TERMINÉ');
+}
+
 function principal() {
   // lancé directement (Dock, Spotlight) sans passer par la vraie app ? on relance la vraie app, qui fait la mise à jour
   try {
@@ -476,10 +554,11 @@ function principal() {
   app.doShellScript('mkdir -p ' + JSON.stringify(DOSSIER));
   // macOS coupe une fenêtre restée ouverte plus de 2 min (erreur -1712) : on la ferme proprement avant
   let choix = 'Annuler';
-  const MODES = ['Veille complète (environ 10 min)', 'Test rapide (environ 2 min)', 'Sujet précis (recherches + vidéos proches + commentaires, environ 4 min)'];
+  const MODES = ['Veille éclair : pépites avant tout le monde (environ 3 min)', 'Veille complète (environ 10 min)', 'Test rapide (environ 2 min)', 'Sujet précis (recherches + vidéos proches + commentaires, environ 4 min)'];
+  const NOMS = ['Éclair', 'Veille complète', 'Test rapide', 'Sujet précis'];
   try {
     const r = app.chooseFromList(MODES, { withTitle: TITRE, withPrompt: 'Version ' + VERSION + ' · compte « le roi du nord » dans Safari.\nLaisse la fenêtre Safari tranquille pendant la veille.\n\nQue veux-tu faire ?', defaultItems: [MODES[0]], okButtonName: 'Lancer', cancelButtonName: 'Annuler' });
-    if (r && r.length) choix = r[0].indexOf('Veille') === 0 ? 'Veille complète' : r[0].indexOf('Test') === 0 ? 'Test rapide' : 'Sujet précis';
+    if (r && r.length) choix = NOMS[MODES.indexOf(r[0])] || 'Annuler';
   } catch (e) { choix = 'Annuler'; }
   if (choix === 'Annuler') return;
   let requetesSujet = [];
@@ -518,6 +597,7 @@ function principal() {
   PROG.debut = Date.now();
   log('=== ' + TITRE + ' === ' + choix);
   if (choix === 'Sujet précis') { sujetPrecis(requetesSujet, debut); return; }
+  if (choix === 'Éclair') { eclair(debut); return; }
   app.displayNotification('Je regarde ton « Pour toi »…', { withTitle: TITRE });
   phase(0, 25);
   const pourToi = fil('https://www.tiktok.com/foryou', N_FIL, 'pour toi');
