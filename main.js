@@ -7,7 +7,7 @@ app.includeStandardAdditions = true;
 const HOME = app.systemAttribute('HOME');
 const DOSSIER = HOME + '/Downloads/Veille TikTok';
 // ---------- VERSION : à changer à chaque modification ----------
-const VERSION = '3.4';
+const VERSION = '3.5';
 // ---------- consignes écrites en haut de chaque fichier, pour le coller tel quel dans une IA ----------
 const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) PRIORITÉ D\'ABDEL : les sujets sur les familles immigrées (africaines, maghrébines, comoriennes…) : les clichés, l\'éducation, le mariage, la pression des parents, les privilèges et les injustices entre filles et garçons, entre l\'aîné(e) et le petit dernier. Les vidéos marquées theme = famille en parlent : traite-les à part. 6) Ne propose JAMAIS un sujet qu\'AJ+ français a déjà traité : les vidéos du champ deja_traite_par_aj sont exclues exprès, et celles d\'AJ+ servent seulement à comprendre ce qui marche. 7) Si le fichier contient le champ reseau_aj (ce qui cartonne en ce moment chez AJ+ espagnol, AJ+ en anglais, AJ+ en arabe, Al Jazeera en arabe et Al Jazeera English ; traduis leurs textes), ajoute une section « VU AILLEURS DANS LE RÉSEAU » : les 3 sujets récents qui y ont cartonné (champ tops_recents, fois_la_normale), qu\'AJ+ français n\'a pas encore faits et qui peuvent parler au public français, chacun avec « Potentiel AJ+ français : fort / moyen / faible ». 8) Réponds court, en français simple, sans intro ni conclusion.';
 const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets FAMILLE les plus forts (clichés, éducation, injustices filles/garçons ou aîné/petit dernier, mariage), avec les commentaires où les gens racontent leur propre vie ; (b bis) les 2 autres sujets evergreen les plus forts ; (a bis) les PÉPITES (champ pepites) : des vidéos de moins d\'une semaine avec peu de likes mais énormément de commentaires, donc un débat qui démarre et un succès possible dans les jours qui viennent ; pour chacune : de quoi les gens se disputent, les deux camps avec leurs commentaires les plus likés, et si le sujet peut exploser ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner. BRANCHE AJ+ FRANÇAIS (obligatoire) : le champ analyse_ajplus résume les dernières vidéos du compte TikTok d\'AJ+ français (vues ou likes habituels, celles qui ont cartonné, celles qui ont fait un flop). Commence ta réponse par 3 lignes : ce qui marche en ce moment sur AJ+ français, ce qui ne marche pas, et la leçon. Puis, pour CHAQUE sujet que tu proposes, ajoute une ligne « Potentiel AJ+ français : fort / moyen / faible » avec une phrase qui le justifie en le comparant à une vidéo précise d\'AJ+ (un top ou un flop).';
@@ -275,7 +275,33 @@ function profils(liste, defilements) {
     log('profil ' + c + ' : ' + out[c].videos.length);
     pause(0.5, 1);
   });
+  memoireComptes(out);
   return out;
+}
+
+// ---------- mémoire des comptes : si TikTok bloque une page de profil, on garde les vidéos vues aux passages précédents ----------
+function memoireComptes(out) {
+  const f = DOSSIER + '/memoire-comptes.json';
+  const mem = lireJSON(f, {});
+  Object.keys(out).forEach(c => {
+    const m = mem[c] || {};
+    const vus = {};
+    (out[c].videos || []).forEach(v => {
+      if (!v.lien) return; vus[v.lien] = 1;
+      const old = m[v.lien] || {};
+      if (!v.vues && old.vues) v.vues = old.vues; // la recherche ne donne pas les vues : on reprend celles du profil
+      m[v.lien] = { vues: v.vues || old.vues || '', likes: v.likes || old.likes || '', texte: v.texte || old.texte || '', lien: v.lien };
+    });
+    let ajoutees = 0;
+    Object.keys(m).forEach(l => {
+      const d = dater({ lien: l });
+      if (d.age_jours === null || d.age_jours === undefined || d.age_jours > 30) { delete m[l]; return; }
+      if (!vus[l]) { out[c].videos.push(dater(Object.assign({}, m[l], { depuis_memoire: true }))); ajoutees++; }
+    });
+    mem[c] = m;
+    if (ajoutees) log('mémoire @' + c + ' : ' + ajoutees + ' vidéos reprises des passages précédents');
+  });
+  ecrire(f, JSON.stringify(mem));
 }
 
 function commentaires(lien) {
@@ -362,9 +388,15 @@ function commentairesRapides(lien) {
 // ---------- analyse du compte AJ+ français : ce qui cartonne et ce qui fait un flop ----------
 function analyseAJ(infos, nom) {
   nom = nom || 'ajplusfrancais';
-  const vids = ((infos && infos.videos) || []).filter(v => v.lien);
-  const mesure = v => nombre(v.vues) || nombre(v.likes);
-  const unite = vids.some(v => nombre(v.vues) > 0) ? 'vues' : 'likes';
+  const tout = ((infos && infos.videos) || []).filter(v => v.lien);
+  // une seule mesure à la fois (jamais des vues mélangées avec des likes)
+  const avecVues = tout.filter(v => nombre(v.vues) > 0);
+  const unite = avecVues.length >= 5 ? 'vues' : 'likes';
+  const mesure = v => unite === 'vues' ? nombre(v.vues) : nombre(v.likes);
+  let vids = unite === 'vues' ? avecVues : tout.filter(v => nombre(v.likes) > 0);
+  // la « normale » se calcule sur le dernier mois (la recherche ramène parfois des vidéos de 2024)
+  const dernierMois = vids.filter(v => v.age_jours !== null && v.age_jours !== undefined && v.age_jours <= 30);
+  if (dernierMois.length >= 5) vids = dernierMois;
   const valeurs = vids.map(mesure).filter(x => x > 0).sort((a, b) => a - b);
   if (!valeurs.length) { log('analyse AJ+ : aucune vidéo lue'); return { erreur: 'compte AJ+ français pas lu cette fois', videos: [] }; }
   const mediane = valeurs[Math.floor(valeurs.length / 2)];
@@ -482,6 +514,8 @@ const SENTINELLES = ['flashinfosoff'];
 const ADN_AJ = /(islam|musulman|halal|voile|hijab|abaya|mosqu[ée]e|ramadan|a[iï]d\b|cnews|praud|zemmour|bardella|le pen|\brn\b|reconqu[êe]te|extr[êe]me[- ]droite|ultra ?droite|facho|racis|discrimin|police|policier|bavure|faci[eè]s|immigr|migrant|sans[- ]papiers|titre de s[ée]jour|naturalisation|retailleau|banlieue|quartiers?\b|gaza|palestin|isra[ëe]l|colonis|double standard|deux poids|arabe|\bnoirs?\b|africain|maghr[ée]bin|alg[ée]ri|maroc|s[ée]n[ée]gal|comor)/i;
 // collage (stitch) : « #collage avec @compte » dans la description = quelqu'un réagit à la vidéo de @compte
 const RE_COLLAGE = /#(collage|stitch|duo)\s+(avec|with)\s+@([\w.]+)/i;
+// comptes officiels de politiques : leurs commentaires sont des guerres de partis, pas des pépites (modifiables dans comptes-ignores.txt)
+const COMPTES_IGNORES = ['nathaliearthaud', 'fhollandeofficiel', 'jlmelenchon'];
 const ECLAIR_VITE = 300;          // 300 likes par heure ou plus = ça accélère
 const ECLAIR_MAX_LIKES = 200000;  // au-dessus, le sujet a déjà explosé
 const ECLAIR_VERIF_MAX = 40;      // vidéos dont on demande le total de commentaires
@@ -539,7 +573,9 @@ function eclair(debut) {
   progres(1, 'Sujets déjà faits par AJ+');
   const dejaAJ = sujetsAJ(profils(['ajplusfrancais'], 1)['ajplusfrancais']);
   const dejaTraites = [];
-  const recentes = videos.filter(v => v.age_jours !== null && v.age_jours !== undefined && v.age_jours <= PEPITE_JOURS_MAX && enFrancais(v.texte))
+  const ignores = lireListe('comptes-ignores.txt', COMPTES_IGNORES).map(x => x.toLowerCase().replace(/^@/, ''));
+  const poignee = v => ((/\/@([^/]+)\/video/.exec(v.lien || '') || [])[1] || '').toLowerCase();
+  const recentes = videos.filter(v => v.age_jours !== null && v.age_jours !== undefined && v.age_jours <= PEPITE_JOURS_MAX && enFrancais(v.texte) && ignores.indexOf(poignee(v)) < 0)
     .filter(v => { const d = dejaFaitParAJ(v, dejaAJ); if (d) { dejaTraites.push({ texte: (v.texte || '').slice(0, 100), deja_fait_par_aj: d, lien: v.lien }); return false; } return true; });
   log('déjà traités par AJ+ : ' + dejaTraites.length + ' vidéos écartées (sur ' + dejaAJ.length + ' vidéos AJ+ lues)');
   // COLLAGES : qui se fait coller, et combien de fois
@@ -567,9 +603,10 @@ function eclair(debut) {
     const likes = nombre(v.likes), vues = nombre(v.vues);
     if (!v.coms && demandes < ECLAIR_VERIF_MAX) { demandes++; const t = totalComsRapide(v.lien); if (t !== null) v.coms = String(t); pause(0.2, 0.4); }
     const coms = nombre(v.coms);
-    let avant = (hist[v.lien] || []).slice(-1)[0];
+    // on compare au dernier passage d'il y a au moins 1 h où les likes étaient connus
+    let avant = null; const histo = hist[v.lien] || [];
+    for (let k = histo.length - 1; k >= 0; k--) { if (maintenant - histo[k].t >= 3600000 && histo[k].likes > 0) { avant = histo[k]; break; } }
     const hAvant = avant ? (maintenant - avant.t) / 3600000 : 0;
-    if (avant && hAvant < 1) avant = null; // moins d'1 h entre deux passages : trop court pour une vitesse fiable
     if (avant) {
       dejaVues++;
       const h = hAvant;
@@ -581,8 +618,8 @@ function eclair(debut) {
     v.likes_par_heure_moyenne = Math.round(likes / Math.max(0.5, v.age_jours * 24));
     v.ratio = likes && coms ? Math.round(coms / likes * 1000) / 10 : 0; // commentaires pour 100 likes
     const vite = v.likes_par_heure !== undefined ? v.likes_par_heure >= ECLAIR_VITE : (v.age_jours <= 1 && v.likes_par_heure_moyenne >= ECLAIR_VITE);
-    const debat = coms >= PEPITE_MIN_COMS && v.ratio >= PEPITE_RATIO * 100;
-    v.score = Math.round(v.ratio * Math.log10(10 + coms) + v.nb_collages * 15 + (v.collage_de ? 10 : 0) + (v.likes_par_heure !== undefined ? Math.max(0, v.likes_par_heure) : v.likes_par_heure_moyenne) / 50 + (v.adn_aj ? 30 : 0));
+    const debat = coms >= PEPITE_MIN_COMS && v.ratio >= PEPITE_RATIO * 100 && v.age_jours <= 1.5; // un vieux débat qui ne bouge plus n'est pas une pépite
+    v.score = Math.round((coms >= 50 ? v.ratio * Math.log10(10 + coms) : 0) + v.nb_collages * 15 + (v.collage_de ? 10 : 0) + (v.likes_par_heure !== undefined ? Math.max(0, v.likes_par_heure) : v.likes_par_heure_moyenne) / 50 + (v.adn_aj ? 30 : 0));
     v.alerte = v.adn_aj && (vite || debat || v.nb_collages >= 1 || !!v.collage_de) && likes < ECLAIR_MAX_LIKES;
     hist[v.lien] = (hist[v.lien] || []).concat([{ t: maintenant, likes: likes, coms: coms, vues: vues }]).slice(-12);
   });
@@ -602,7 +639,7 @@ function eclair(debut) {
   ecrire(fichier, JSON.stringify({ consignes_pour_l_ia: CONSIGNES_ECLAIR, version: VERSION, mode: 'éclair', date: debut.toISOString(), alertes: alertes.map(fiche), reseau_aj: reseau, comptes_colles: Object.keys(colles).sort((a, b) => colles[b].length - colles[a].length).map(c => ({ compte: '@' + c, nb_collages: colles[c].length, collages: colles[c].slice(0, 5) })), a_surveiller: aSurveiller.map(fiche), deja_traite_par_aj: dejaTraites.slice(0, 15), commentaires_des_alertes: coms }, null, 1));
   try { safari.windows.byId(fenetreId).close(); } catch (e) {}
   const minutes = Math.round((new Date() - debut) / 60000);
-  const premier = !dejaVues ? '\n\n(Premier passage : la vitesse exacte sera mesurée à partir du prochain.)' : '';
+  const premier = !dejaVues ? '\n\n(Aucun passage d\'il y a plus d\'1 h : la vitesse sera mesurée au prochain passage, au moins 1 h après celui-ci.)' : '';
   const resume = (alertes.length ? '🔥 ' + alertes.length + ' ALERTE(S) :\n' + alertes.slice(0, 3).map(v => '• ' + (v.texte || '').slice(0, 90)).join('\n') : 'Rien de chaud pour l\'instant.') +
     '\n\nÉclair terminé en ' + minutes + ' min : ' + recentes.length + ' vidéos récentes analysées.' + premier + '\n\nFichier : Téléchargements > Veille TikTok > ' + fichier.split('/').pop() + '\nDis à Claude « analyse l\'éclair ».';
   finir(resume, fichier, alertes.length ? '🔥 ' + alertes.length + ' ALERTE(S)' : 'ÉCLAIR TERMINÉ');
