@@ -1,0 +1,409 @@
+// Veille TikTok — pilote Safari (compte « le roi du nord » déjà connecté) et ramasse
+// vidéos + commentaires dans ~/Downloads/Veille TikTok/AAAA-MM-JJ-HHMM.json
+// Aucune IA ici : Claude lit le fichier ensuite et remplit Notion.
+ObjC.import('Foundation');
+const app = Application.currentApplication();
+app.includeStandardAdditions = true;
+const HOME = app.systemAttribute('HOME');
+const DOSSIER = HOME + '/Downloads/Veille TikTok';
+// ---------- VERSION : à changer à chaque modification ----------
+const VERSION = '2.1';
+const TITRE = 'Veille TikTok v' + VERSION;
+
+// ---------- réglages ----------
+// « evergreen: » devant une recherche = toutes dates acceptées ; sans = actu, 2 jours max
+const RECHERCHES = ['actu france', 'tendance actu', 'buzz france', 'polémique', 'violences policières',
+  'racisme en france', 'gaza', 'evergreen: éducation africaine', 'evergreen: parents maghrébins',
+  'evergreen: storytime racisme', 'evergreen: vie de racisé', 'evergreen: témoignage'];
+const ACTU_JOURS_MAX = 2;
+const COMPTES = ['ajplusfrancais', 'brutofficiel', 'hugodecrypte', 'franceinfo', 'lemondefr', 'mediapartfr', 'streetpress', 'konbini'];
+
+function lireListe(nom, defaut) { // fichiers modifiables à côté des résultats
+  try {
+    // lecture en UTF-8 (sinon « polémique » devient « pol√©mique »)
+    const ns = $.NSString.stringWithContentsOfFileEncodingError(DOSSIER + '/' + nom, $.NSUTF8StringEncoding, null);
+    const t = ns && !ns.isNil() ? ns.js : app.read(Path(DOSSIER + '/' + nom));
+    const l = t.split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#'));
+    return l.length ? l : defaut;
+  } catch (e) { return defaut; }
+}
+
+// ---------- outils ----------
+function log(m) { try { app.doShellScript('echo ' + JSON.stringify(new Date().toISOString() + ' ' + m) + ' >> ' + JSON.stringify(DOSSIER + '/journal.txt')); } catch (e) {} }
+function pause(a, b) { delay(a + Math.random() * (b - a)); }
+function ecrire(chemin, texte) {
+  $.NSString.alloc.initWithUTF8String(texte).writeToFileAtomicallyEncodingError(chemin, true, $.NSUTF8StringEncoding, null);
+}
+function nombre(s) {
+  const m = String(s || '').replace(',', '.').match(/([\d.]+)\s*(K|M|k|m)?/);
+  if (!m) return 0;
+  return parseFloat(m[1]) * (/[Mm]/.test(m[2] || '') ? 1e6 : /[Kk]/.test(m[2] || '') ? 1e3 : 1);
+}
+
+const safari = Application('Safari');
+let fenetreId = null;
+// ---------- progression : bande noire en haut de la fenêtre Safari ----------
+const PROG = { debut: Date.now(), base: 0, part: 0, pct: 0, texte: 'Démarrage' };
+function phase(base, part) { PROG.base = base; PROG.part = part; }
+function progres(fraction, texte) {
+  PROG.pct = Math.max(PROG.pct, Math.min(99, Math.round(PROG.base + PROG.part * Math.min(1, fraction))));
+  PROG.texte = texte;
+  bandeau();
+}
+function bandeau() {
+  // barre de progression dans la fenêtre du programme
+  try { Progress.totalUnitCount = 100; Progress.completedUnitCount = PROG.pct; Progress.description = TITRE + ' · ' + PROG.pct + ' %'; } catch (e) {}
+  const ecoule = (Date.now() - PROG.debut) / 60000;
+  const reste = PROG.pct >= 5 ? Math.max(1, Math.round(ecoule * (100 - PROG.pct) / PROG.pct)) : null;
+  const t = TITRE + ' · ' + PROG.pct + ' % · ' + PROG.texte + (reste ? ' · encore ~' + reste + ' min' : '');
+  try { Progress.additionalDescription = PROG.texte + (reste ? ' · encore ~' + reste + ' min' : ''); } catch (e) {}
+  js(`(function(){let b=document.getElementById('veille-bandeau');if(!b){b=document.createElement('div');b.id='veille-bandeau';
+b.style.cssText='position:fixed;top:0;left:0;right:0;height:34px;z-index:2147483647;background:#000;color:#fff;font:600 15px -apple-system,Helvetica,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+const barre=document.createElement('div');barre.id='veille-barre';barre.style.cssText='position:absolute;left:0;bottom:0;height:5px;background:#fff;transition:width .4s;';
+const txt=document.createElement('span');txt.id='veille-texte';txt.style.cssText='position:relative';b.appendChild(barre);b.appendChild(txt);document.documentElement.appendChild(b);}
+document.getElementById('veille-barre').style.width=${JSON.stringify(PROG.pct + '%')};document.getElementById('veille-texte').textContent=${JSON.stringify(t)};return 'ok';})()`);
+}
+// date de mise en ligne lue dans l'identifiant TikTok (id >> 32 = secondes Unix)
+function dater(v) {
+  const m = /\/video\/(\d{15,})/.exec(v.lien || '');
+  if (!m) { v.age_jours = null; return v; }
+  const ms = Math.floor(Number(m[1]) / 4294967296) * 1000;
+  v.date_video = new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+  v.age_jours = Math.round((Date.now() - ms) / 8640000) / 10;
+  return v;
+}
+function frais(v) { return v.age_jours !== null && v.age_jours !== undefined && v.age_jours <= ACTU_JOURS_MAX; }
+function onglet() { return safari.windows.byId(fenetreId).currentTab; }
+function js(code) {
+  try { const r = safari.doJavaScript(code, { in: onglet() }); return r === undefined || r === null ? '' : String(r); }
+  catch (e) { log('JS erreur ' + e); return ''; }
+}
+// coupe le son de toutes les vidéos de la page, en continu (rien ne sort des haut-parleurs)
+const JS_MUET = `(function(){const m=()=>document.querySelectorAll('video,audio').forEach(v=>{v.muted=true;v.volume=0;});m();if(!window.__muet){window.__muet=setInterval(m,250);}return 'muet';})()`;
+function ouvrir(url, attente) {
+  onglet().url = url;
+  pause(2, 3);
+  js(JS_MUET);
+  for (let i = 0; i < 20; i++) {
+    if (js('document.readyState') === 'complete') break;
+    delay(1);
+  }
+  js(JS_MUET);
+  bandeau();
+  pause(attente || 3, (attente || 3) + 2);
+  js(JS_MUET);
+  bandeau();
+}
+
+function compte(sel) { return parseInt(js('document.querySelectorAll(' + JSON.stringify(sel) + ').length') || '0', 10) || 0; }
+function attendre(sel, secondes) { for (let i = 0; i < secondes; i++) { if (compte(sel) > 0) return true; delay(1); } return false; }
+function diag(etiquette) {
+  log('DIAG ' + etiquette + ' ' + js(`JSON.stringify({url:location.href,titre:document.title.slice(0,80),largeur:innerWidth,
+   e2e:[...new Set([...document.querySelectorAll('[data-e2e]')].map(e=>e.getAttribute('data-e2e')))].slice(0,80),
+   texte:(document.body.innerText||'').replace(/\\s+/g,' ').slice(0,300)})`));
+}
+
+// ---------- morceaux de JavaScript injectés dans TikTok ----------
+const JS_VIDEO_EN_COURS = `(function(){
+ const H=innerHeight, mid=H/2;
+ const items=[...document.querySelectorAll('[data-e2e="recommend-list-item-container"],article')];
+ let cur=null, bd=1e9;
+ items.forEach(it=>{const r=it.getBoundingClientRect(); if(!r.height) return; const d=(r.top<=mid&&r.bottom>=mid)?0:Math.min(Math.abs(r.top-mid),Math.abs(r.bottom-mid)); if(d<bd){bd=d;cur=it;}});
+ if(!cur) return '';
+ if(cur.querySelector('[data-e2e="ad-tag"]')) return 'pub';
+ const prox=k=>{ let e=cur.querySelector('[data-e2e="'+k+'"]'); if(!e){ let best=null,b2=1e9; document.querySelectorAll('[data-e2e="'+k+'"]').forEach(x=>{const r=x.getBoundingClientRect(); if(!r.height) return; const d=Math.abs((r.top+r.bottom)/2-mid); if(d<b2){b2=d;best=x;}}); e=best; } return e?e.innerText.trim():''; };
+ let compte=''; const lienCompte=cur.querySelector('a[href*="/@"]')||(function(){const av=document.querySelector('[data-e2e="cinema-creator-avatar"],[data-e2e="cinema-creator-identity"]'); return av?(av.closest('a[href*="/@"]')||av.querySelector('a[href*="/@"]')):null;})();
+ if(lienCompte) compte=lienCompte.getAttribute('href').split('@')[1].split(/[/?]/)[0];
+ if(!compte){const idt=cur.querySelector('[data-e2e="video-author-uniqueid"],[data-e2e="browse-username"]'); if(idt) compte=idt.innerText.trim().split('\\n')[0];}
+ const poignee=/^[\\w.]+$/.test(compte)?compte:'tiktok';
+ const v=cur.querySelector('a[href*="/video/"]'); const m=cur.querySelector('[data-more-menu-item-id]'); let id=m?m.getAttribute('data-more-menu-item-id'):'';
+ if(!id){ for(const el of [cur,...cur.querySelectorAll('*')]){ for(const at of el.attributes||[]){ const mm=String(at.value).match(/\\b(7\\d{18})\\b/); if(mm){id=mm[1];break;} } if(id) break; } }
+ const desc=cur.querySelector('[data-e2e="video-desc"]')||(function(){let best=null,b2=1e9; document.querySelectorAll('[data-e2e="video-desc"]').forEach(x=>{const r=x.getBoundingClientRect(); if(!r.height) return; const d=Math.abs((r.top+r.bottom)/2-mid); if(d<b2){b2=d;best=x;}}); return best;})();
+ const quand=((cur.innerText||'').match(/Il y a [^\\n·]+|\\b\\d{1,2}-\\d{1,2}(-\\d{4})?\\b/)||[''])[0];
+ return JSON.stringify({compte:compte,quand:quand,texte:(desc?desc.innerText:'').replace(/\\s+/g,' ').slice(0,300),likes:prox('like-count'),coms:prox('comment-count'),partages:prox('share-count'),lien:v?v.href:(id&&/^\\d+$/.test(id)?'https://www.tiktok.com/@'+poignee+'/video/'+id:'')});
+})()`;
+
+const JS_SUIVANTE = `(function(){
+ const b=document.querySelector('[data-e2e="feed-navigation-next"]'); if(b){b.click();return 'bouton';}
+ const H=innerHeight; let best=null,bd=1e9;
+ document.querySelectorAll('[data-e2e="like-count"]').forEach(e=>{const r=e.getBoundingClientRect(); if(!r.height) return; const d=Math.abs(r.top-H*0.6); if(d<bd){bd=d;best=e;}});
+ let el=best; while(el){ const s=getComputedStyle(el); if(/(auto|scroll)/.test(s.overflowY)&&el.scrollHeight>el.clientHeight+50){ el.scrollBy({top:el.clientHeight,behavior:'smooth'}); return 'conteneur'; } el=el.parentElement; }
+ const c=document.getElementById('column-list-container'); if(c){c.scrollBy({top:c.clientHeight,behavior:'smooth'});return 'colonne';}
+ window.scrollBy({top:innerHeight,behavior:'smooth'}); return 'page';
+})()`;
+
+const JS_RECHERCHE = `JSON.stringify([...document.querySelectorAll('[data-e2e="search_video-item"]')].map(it=>{
+ const box=it.parentElement; const a=box.querySelector('a[href*="/video/"]');
+ const t=box.innerText.split('\\n').map(s=>s.trim()).filter(s=>s&&s!=='Les plus aimées');
+ const compteur=/^[\\d.,]+\\s*[KM]?$/.test(t[0]||'')?t.shift():'';
+ const u=box.querySelector('[data-e2e="search-card-user-unique-id"]');
+ return {compteur:compteur,texte:(t[0]||'').slice(0,300),compte:u?u.innerText.trim():'',quand:t.find(s=>/Il y a|^\\d{1,2}-\\d{1,2}/.test(s))||'',lien:a?a.href:''};
+}))`;
+
+const JS_PROFIL = `JSON.stringify([...document.querySelectorAll('[data-e2e="user-post-item"]')].map(it=>{
+ const a=it.querySelector('a[href*="/video/"]'); const v=it.querySelector('[data-e2e="video-views"]'); const img=it.querySelector('img');
+ return {vues:v?v.innerText.trim():'',texte:((img&&img.alt)||'').replace(/\\s+/g,' ').slice(0,300),lien:a?a.href:''};
+}))`;
+
+const JS_ABONNES = `(document.querySelector('[data-e2e="followers-count"]')||{}).innerText||''`;
+
+const JS_OUVRIR_COMS = `(function(){
+ if(document.querySelector('[data-e2e="comment-level-1"]')) return 'deja';
+ const clic=el=>['pointerdown','mousedown','pointerup','mouseup','click'].forEach(ev=>el.dispatchEvent(new MouseEvent(ev,{bubbles:true,cancelable:true,view:window})));
+ const tab=[...document.querySelectorAll('[role="tab"]')].find(t=>/Commentaires|Comments/.test(t.innerText)); if(tab) clic(tab);
+ const b=document.querySelector('[data-e2e="comment-icon"]'); if(b) clic(b.closest('button')||b);
+ return 'clic';
+})()`;
+
+const JS_COMS = `JSON.stringify({
+ likes:(document.querySelector('[data-e2e="like-count"],[data-e2e="browse-like-count"]')||{}).innerText||'',
+ coms:(document.querySelector('[data-e2e="comment-count"],[data-e2e="browse-comment-count"]')||{}).innerText||'',
+ partages:(document.querySelector('[data-e2e="share-count"]')||{}).innerText||'',
+ texte:((document.querySelector('[data-e2e="browse-video-desc"],[data-e2e="video-desc"]')||{}).innerText||document.title).replace(/\\s+/g,' ').slice(0,300),
+ commentaires:[...document.querySelectorAll('[data-e2e="comment-level-1"]')].slice(0,15).map(c=>{let box=c; for(let i=0;i<5&&box.parentElement;i++){box=box.parentElement; if(box.querySelector('[data-e2e="comment-reply-1"]')) break;}
+   const n=(box.innerText.match(/\\n(\\d[\\d.,]*\\s*[KM]?)\\n?/g)||[]).map(s=>s.trim()); return {texte:c.innerText.replace(/\\s+/g,' ').slice(0,250),likes:n.slice(-1)[0]||''};})
+})`;
+
+// ---------- étapes ----------
+function fil(url, n, source) {
+  ouvrir(url, 5);
+  if (!attendre('[data-e2e="like-count"]', 15)) diag(source + ' pas de vidéo');
+  const vus = {}; const out = [];
+  let vides = 0;
+  for (let i = 0; i < n * 1.4 && out.length < n; i++) {
+    js(JS_MUET);
+    progres(out.length / n, (source === 'pour toi' ? 'Pour toi ' : 'Abonnements ') + out.length + '/' + n);
+    const r = js(JS_VIDEO_EN_COURS);
+    if (r && r !== 'pub') {
+      try {
+        const v = JSON.parse(r); const cle = v.lien || (v.compte + '|' + v.texte.slice(0, 50));
+        const valide = v.lien && /\/video\/\d+/.test(v.lien) && !/live/.test(v.lien);
+        if (valide && !vus[cle]) { vus[cle] = 1; v.source = source; out.push(dater(v)); vides = 0; } else vides++;
+      } catch (e) { vides++; }
+    } else vides++;
+    if (vides === 3 || vides === 8) diag(source + ' vide (' + r.slice(0, 80) + ')');
+    if (vides > 12) { log(source + ' : bloqué, arrêt'); break; }
+    const av = js(JS_SUIVANTE); if (i < 3) log(source + ' avance : ' + av);
+    pause(2, 3.5);
+  }
+  log(source + ' : ' + out.length + ' vidéos dont ' + out.filter(frais).length + ' de moins de ' + ACTU_JOURS_MAX + ' jours');
+  return out;
+}
+
+function recherches(liste, defilements) {
+  const out = [];
+  liste.forEach((ligne, iq) => {
+    progres(iq / liste.length, 'Recherche ' + (iq + 1) + '/' + liste.length);
+    const evergreen = /^evergreen\s*:/i.test(ligne);
+    const q = ligne.replace(/^evergreen\s*:\s*/i, '');
+    ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), 4);
+    // l'actu demande plus de défilement, car on jette tout ce qui a plus de 2 jours
+    for (let i = 0; i < (evergreen ? defilements : defilements * 2); i++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
+    let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
+    l.forEach(dater);
+    const gardees = evergreen ? l : l.filter(frais);
+    gardees.forEach(v => { v.source = 'recherche : ' + q; v.type = evergreen ? 'evergreen' : 'actu'; out.push(v); });
+    log('recherche ' + q + (evergreen ? ' (evergreen)' : ' (actu)') + ' : ' + l.length + ' trouvées, ' + gardees.length + ' gardées');
+    pause(2, 4);
+  });
+  return out;
+}
+
+function profils(liste, defilements) {
+  const out = {};
+  liste.forEach((c, ic) => {
+    progres(ic / liste.length, 'Compte ' + (ic + 1) + '/' + liste.length + ' (@' + c.replace(/^@/, '') + ')');
+    c = c.replace(/^@/, '');
+    let ok = false;
+    for (const suffixe of (profils.bloques ? [] : ['', '?lang=fr', '?is_from_webapp=1&sender_device=pc'])) {
+      ouvrir('https://www.tiktok.com/@' + c + suffixe, 4);
+      if (attendre('[data-e2e="user-post-item"]', 12)) { ok = true; break; }
+      log('profil ' + c + suffixe + ' : page vide (' + js('(document.documentElement.outerHTML||"").length') + ')');
+    }
+    if (!ok) {
+      profils.bloques = true;
+      // repli : la recherche TikTok, en ne gardant que les vidéos de ce compte
+      ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(c), 4);
+      for (let i = 0; i < defilements + 1; i++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
+      let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
+      l = l.filter(v => (v.lien || '').indexOf('/@' + c + '/') > -1).map(v => dater({ vues: '', likes: v.compteur, texte: v.texte, lien: v.lien, quand: v.quand }));
+      out[c] = { abonnes: '', videos: l, via: 'recherche' };
+      log('profil ' + c + ' via recherche : ' + l.length);
+      pause(2, 4);
+      return;
+    }
+    const vus = {};
+    for (let i = 0; i <= defilements; i++) {
+      let l = []; try { l = JSON.parse(js(JS_PROFIL) || '[]'); } catch (e) {}
+      l.forEach(v => { if (v.lien && !vus[v.lien]) vus[v.lien] = v; });
+      js('window.scrollBy(0, 2500)'); pause(2, 3);
+    }
+    out[c] = { abonnes: js(JS_ABONNES), videos: Object.values(vus).map(dater) };
+    log('profil ' + c + ' : ' + out[c].videos.length);
+    pause(2, 4);
+  });
+  return out;
+}
+
+function commentaires(lien) {
+  // TikTok renvoie parfois une page blanche dans Safari : on recharge jusqu'à 2 fois
+  for (let essai = 0; essai < 3; essai++) {
+    ouvrir(lien + (essai === 1 ? '?lang=fr' : essai === 2 ? '?is_from_webapp=1' : ''), 4 + essai * 2);
+    if (compte('[data-e2e]') > 0) break;
+    log('vidéo vide, nouvel essai ' + (essai + 1) + ' : ' + lien);
+  }
+  if (!attendre('[data-e2e="comment-level-1"]', 6)) {
+    log('commentaires : clic ' + js(JS_OUVRIR_COMS));
+    if (!attendre('[data-e2e="comment-level-1"]', 8) && !commentaires.diag) { commentaires.diag = 1; diag('commentaires'); }
+  }
+  try { const r = JSON.parse(js(JS_COMS) || '{}'); r.lien = lien; return r; } catch (e) { return { lien: lien, commentaires: [] }; }
+}
+
+// ---------- programme ----------
+// ---------- fin bien visible : son, programme au premier plan, fichier montré, fenêtre qui reste jusqu'au clic ----------
+function finir(resume, fichier, titreCourt) {
+  log('Terminé : ' + resume.replace(/\n+/g, ' '));
+  try { app.doShellScript('afplay /System/Library/Sounds/Glass.aiff > /dev/null 2>&1 &'); } catch (e) {}
+  try { app.displayNotification(titreCourt + ' Fichier dans Téléchargements > Veille TikTok.', { withTitle: TITRE, soundName: 'Glass' }); } catch (e) {}
+  try { app.doShellScript('open -R ' + JSON.stringify(fichier)); } catch (e) {}
+  // la fenêtre revient toutes les 100 s (sinon macOS la coupe avec l'erreur -1712), pendant 1 h max, jusqu'à ce que tu cliques OK
+  for (let i = 0; i < 36; i++) {
+    try { app.activate(); } catch (e) {}
+    let r = null;
+    try { r = app.displayDialog('✅ ' + resume, { buttons: ['OK'], defaultButton: 'OK', withTitle: '✅ ' + titreCourt + ' · ' + TITRE, givingUpAfter: 100 }); } catch (e) { break; }
+    if (!r || !r.gaveUp) break;
+  }
+}
+
+// ---------- mode « Sujet précis » : toutes dates, les plus likées d'abord, commentaires des 12 plus fortes ----------
+function sujetPrecis(requetes, debut) {
+  const vus = {}; const videos = [];
+  phase(0, 35);
+  requetes.forEach((q, i) => {
+    progres(i / requetes.length, 'Recherche ' + (i + 1) + '/' + requetes.length + ' : ' + q);
+    ouvrir('https://www.tiktok.com/search/video?q=' + encodeURIComponent(q), 4);
+    for (let k = 0; k < 4; k++) { js('window.scrollBy(0, 2200)'); pause(2, 3); }
+    let l = []; try { l = JSON.parse(js(JS_RECHERCHE) || '[]'); } catch (e) {}
+    let n = 0;
+    l.forEach(v => { if (v.lien && !vus[v.lien]) { vus[v.lien] = 1; v.source = 'sujet : ' + q; videos.push(dater(v)); n++; } });
+    log('sujet « ' + q + ' » : ' + l.length + ' trouvées, ' + n + ' nouvelles');
+    pause(2, 4);
+  });
+  videos.sort((a, b) => nombre(b.compteur || b.likes) - nombre(a.compteur || a.likes));
+  const top = videos.slice(0, 12);
+  phase(35, 65);
+  const coms = [];
+  top.forEach((v, i) => {
+    progres(i / Math.max(1, top.length), 'Commentaires ' + (i + 1) + '/' + top.length);
+    const c = commentaires(v.lien); c.source = v.source; c.date_video = v.date_video; c.compte = v.compte; coms.push(c); pause(2, 4);
+  });
+  const stamp = debut.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
+  const slug = requetes[0].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 30);
+  const fichier = DOSSIER + '/sujet-' + slug + '-' + stamp + '.json';
+  ecrire(fichier, JSON.stringify({ version: VERSION, mode: 'sujet', date: debut.toISOString(), recherches: requetes, videos: videos, commentaires: coms }, null, 1));
+  try { safari.windows.byId(fenetreId).close(); } catch (e) {}
+  const minutes = Math.round((new Date() - debut) / 60000);
+  const resume = 'Sujet terminé en ' + minutes + ' min : ' + videos.length + ' vidéos trouvées, commentaires de ' + coms.length + ' vidéos.\n\nFichier : Téléchargements > Veille TikTok > ' + fichier.split('/').pop() + '\nDis à Claude « analyse le sujet ».';
+  finir(resume, fichier, 'SUJET TERMINÉ');
+}
+
+function principal() {
+  app.doShellScript('mkdir -p ' + JSON.stringify(DOSSIER));
+  // macOS coupe une fenêtre restée ouverte plus de 2 min (erreur -1712) : on la ferme proprement avant
+  let choix = 'Annuler';
+  const MODES = ['Veille complète (environ 20 min)', 'Test rapide (environ 4 min)', 'Sujet précis (recherches + commentaires, environ 8 min)'];
+  try {
+    const r = app.chooseFromList(MODES, { withTitle: TITRE, withPrompt: 'Version ' + VERSION + ' · compte « le roi du nord » dans Safari.\nLaisse la fenêtre Safari tranquille pendant la veille.\n\nQue veux-tu faire ?', defaultItems: [MODES[0]], okButtonName: 'Lancer', cancelButtonName: 'Annuler' });
+    if (r && r.length) choix = r[0].indexOf('Veille') === 0 ? 'Veille complète' : r[0].indexOf('Test') === 0 ? 'Test rapide' : 'Sujet précis';
+  } catch (e) { choix = 'Annuler'; }
+  if (choix === 'Annuler') return;
+  let requetesSujet = [];
+  if (choix === 'Sujet précis') {
+    let defaut = '';
+    try { const ns = $.NSString.stringWithContentsOfFileEncodingError(DOSSIER + '/sujet.txt', $.NSUTF8StringEncoding, null); if (ns && !ns.isNil()) defaut = ns.js.trim(); } catch (e) {}
+    try {
+      const rep = app.displayDialog('Tape une ou plusieurs recherches TikTok, séparées par des virgules :', { defaultAnswer: defaut, buttons: ['Annuler', 'Lancer'], defaultButton: 'Lancer', withTitle: TITRE, givingUpAfter: 100 });
+      if (rep.buttonReturned !== 'Lancer' || rep.gaveUp) return;
+      requetesSujet = rep.textReturned.split(',').map(x => x.trim()).filter(x => x);
+      ecrire(DOSSIER + '/sujet.txt', requetesSujet.join(', '));
+    } catch (e) { return; }
+    if (!requetesSujet.length) return;
+  }
+  const complet = choix === 'Veille complète';
+  const N_FIL = complet ? 50 : 10;
+  const N_COMS_AJ = complet ? 10 : 3;
+  const N_COMS_AUTRES = complet ? 12 : 3;
+  const recherchesListe = lireListe('recherches.txt', RECHERCHES).slice(0, complet ? 99 : 2);
+  const comptesListe = lireListe('comptes.txt', COMPTES).slice(0, complet ? 999 : 1);
+
+  safari.activate();
+  safari.Document().make();
+  delay(1);
+  fenetreId = safari.windows[0].id();
+  try { safari.windows.byId(fenetreId).bounds = { x: 40, y: 40, width: 1500, height: 950 }; } catch (e) {}
+
+  ouvrir('https://www.tiktok.com/', 3);
+  if (js('1+1') !== '2') {
+    app.displayDialog("Safari bloque le programme.\n\nDans Safari : menu Réglages > Avancées > coche « Afficher les fonctionnalités pour les développeurs web ».\nPuis menu Développement > coche « Autoriser JavaScript depuis les événements Apple ».\n\nEnsuite relance la veille.", { buttons: ['OK'], withTitle: TITRE });
+    return;
+  }
+  const debut = new Date();
+  PROG.debut = Date.now();
+  log('=== ' + TITRE + ' === ' + choix);
+  if (choix === 'Sujet précis') { sujetPrecis(requetesSujet, debut); return; }
+  app.displayNotification('Je regarde ton « Pour toi »…', { withTitle: TITRE });
+  phase(0, 25);
+  const pourToi = fil('https://www.tiktok.com/foryou', N_FIL, 'pour toi');
+  app.displayNotification('Je regarde ton fil « Abonnements »…', { withTitle: TITRE });
+  phase(25, 25);
+  const abonnements = fil('https://www.tiktok.com/following', N_FIL, 'abonnements');
+  app.displayNotification('Je fais les recherches…', { withTitle: TITRE });
+  phase(50, 12);
+  const resultats = recherches(recherchesListe, complet ? 2 : 1);
+  app.displayNotification('Je regarde les comptes (AJ+ français et les autres)…', { withTitle: TITRE });
+  phase(62, 10);
+  const comptes = profils(comptesListe, complet ? 3 : 1);
+
+  // vidéos d'AJ+ à 100 000 vues ou plus
+  const aj = (comptes['ajplusfrancais'] || { videos: [] }).videos.filter(v => nombre(v.vues) >= 100000 || nombre(v.likes) >= 5000).slice(0, N_COMS_AJ);
+  // les plus fortes des autres sources (likes ou compteur)
+  const francais = t => /[éèêàùç]/i.test(t || '') || /\b(le|la|les|des|une|est|pour|pas|qui|avec|dans|sur|ça|c'est|on|il|elle)\b/i.test(t || '');
+  // « forte » = 100 000 vues ou plus (ou 5 000 likes quand TikTok ne montre pas les vues) : prioritaire
+  const forte = v => nombre(v.vues) >= 100000 || nombre(v.likes || v.compteur) >= 5000;
+  [pourToi, abonnements, resultats].concat(Object.keys(comptes).map(c => comptes[c].videos)).forEach(l => l.forEach(v => { v.forte = forte(v); }));
+  // actu : 2 jours max ; evergreen (recherches marquées) : toutes dates
+  const parForce = (a, b) => nombre(b.vues || b.likes || b.compteur) - nombre(a.vues || a.likes || a.compteur);
+  const dejaVu = {};
+  const pool = pourToi.concat(abonnements, resultats).filter(v => v.lien && !dejaVu[v.lien] && (dejaVu[v.lien] = 1) && francais(v.texte) && !/chatgpt/i.test(v.compte || '') && (v.type === 'evergreen' || frais(v)));
+  // d'abord l'actu fraîche à 100K, puis quelques evergreen seulement
+  const fortesActu = pool.filter(v => v.forte && v.type !== 'evergreen').sort(parForce).slice(0, complet ? 12 : 4);
+  const fortesEver = pool.filter(v => v.forte && v.type === 'evergreen').sort(parForce).slice(0, complet ? 5 : 1);
+  const fortes = fortesActu.concat(fortesEver);
+  const autres = fortes.concat(pool.filter(v => !v.forte).sort(parForce).slice(0, Math.max(0, N_COMS_AUTRES - fortes.length)));
+  Object.keys(comptes).filter(c => c !== 'ajplusfrancais').forEach(c => {
+    comptes[c].videos.filter(v => frais(v) && v.forte).sort(parForce).slice(0, 1).forEach(v => autres.push(v));
+    comptes[c].videos.filter(frais).sort((a, b) => nombre(b.vues || b.likes) - nombre(a.vues || a.likes)).slice(0, 1).forEach(v => autres.push(v));
+  });
+
+  app.displayNotification('Je lis les commentaires des vidéos les plus fortes…', { withTitle: TITRE });
+  const coms = { ajplus: [], autres: [] };
+  phase(72, 28);
+  const totalComs = aj.length + autres.length; let faitsComs = 0;
+  const avance = () => { faitsComs++; progres(faitsComs / Math.max(1, totalComs), 'Commentaires ' + faitsComs + '/' + totalComs); };
+  aj.forEach(v => { avance(); const c = commentaires(v.lien); c.vues = v.vues; coms.ajplus.push(c); pause(2, 4); });
+  const faits = {};
+  autres.forEach(v => { if (faits[v.lien]) return; faits[v.lien] = 1; avance(); const c = commentaires(v.lien); c.source = v.source || 'compte'; coms.autres.push(c); pause(2, 4); });
+
+  const stamp = debut.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
+  const fichier = DOSSIER + '/' + stamp + '.json';
+  ecrire(fichier, JSON.stringify({ version: VERSION, date: debut.toISOString(), mode: complet ? 'complet' : 'test', pour_toi: pourToi, abonnements: abonnements, recherches: resultats, comptes: comptes, commentaires: coms }, null, 1));
+  try { safari.windows.byId(fenetreId).close(); } catch (e) {}
+  const minutes = Math.round((new Date() - debut) / 60000);
+  const resume = 'Veille terminée en ' + minutes + ' min.\n\n' +
+    pourToi.length + ' vidéos « Pour toi », ' + abonnements.length + ' « Abonnements », ' + resultats.length + ' en recherche (actu de 2 jours max), ' +
+    Object.keys(comptes).length + ' comptes, commentaires de ' + (coms.ajplus.length + coms.autres.length) + ' vidéos (dont ' + fortes.length + ' à 100K et plus).\n\n' +
+    'Fichier : Téléchargements > Veille TikTok.\nDis à Claude « analyse la veille TikTok ».';
+  finir(resume, fichier, 'VEILLE TERMINÉE');
+}
+// macOS appelle run() tout seul (une seule fois)
+function run() { principal(); }

@@ -1,0 +1,35 @@
+#!/bin/bash
+# Veille TikTok : 1) se met à jour tout seul depuis GitHub, 2) compile le script en vraie app (barre de progression), 3) la lance.
+DIR="$(cd "$(dirname "$0")" && pwd)"
+SRC="$DIR/../Resources/main.js"
+BASE="$HOME/Library/Application Support/Veille TikTok"
+MOTEUR="$BASE/Veille TikTok.app"
+URL="https://raw.githubusercontent.com/asbldream-lab/explosions-youtube/veille-tiktok/main.js"
+mkdir -p "$BASE"
+version() { grep -m1 "const VERSION" "$1" 2>/dev/null | sed -E "s/.*'([^']+)'.*/\1/"; }
+
+# --- mise à jour automatique (si pas d'Internet, on garde la version actuelle) ---
+TMP="$BASE/main.js.nouveau"
+if /usr/bin/curl -fsSL --max-time 20 -H 'Cache-Control: no-cache' "$URL?t=$(date +%s)" -o "$TMP" 2>>"$BASE/maj.log" \
+   && grep -q "function principal" "$TMP" && [ "$(wc -c < "$TMP")" -gt 10000 ]; then
+  NOUV="$(version "$TMP")"; ACT="$(version "$SRC")"
+  if [ -n "$NOUV" ] && [ "$NOUV" != "$ACT" ]; then
+    cp "$TMP" "$SRC" && echo "$(date) : $ACT -> $NOUV" >> "$BASE/maj.log"
+    /usr/bin/osascript -e "display notification \"Mise à jour installée : v$NOUV (avant v$ACT)\" with title \"Veille TikTok\" sound name \"Glass\"" >/dev/null 2>&1
+  fi
+fi
+rm -f "$TMP"
+
+# --- compilation (seulement si le script a changé) ---
+if [ ! -d "$MOTEUR" ] || [ "$SRC" -nt "$MOTEUR/Contents/Resources/Scripts/main.scpt" ]; then
+  rm -rf "$MOTEUR"
+  if /usr/bin/osacompile -l JavaScript -o "$MOTEUR" "$SRC" 2>>"$BASE/compile.log"; then
+    cp "$DIR/../Resources/AppIcon.icns" "$MOTEUR/Contents/Resources/applet.icns" 2>/dev/null
+    touch "$MOTEUR"
+  fi
+fi
+if [ -d "$MOTEUR" ]; then
+  exec /usr/bin/open "$MOTEUR"
+else
+  exec /usr/bin/osascript -l JavaScript "$SRC"
+fi
