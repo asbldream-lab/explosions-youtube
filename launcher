@@ -6,6 +6,9 @@ BASE="$HOME/Library/Application Support/Veille TikTok"
 MOTEUR="$BASE/Veille TikTok.app"
 URL="https://raw.githubusercontent.com/asbldream-lab/explosions-youtube/veille-tiktok/main.js"
 mkdir -p "$BASE"
+APP="$(cd "$DIR/../.." && pwd)"
+echo "$APP" > "$BASE/chemin.txt"
+URLL="https://raw.githubusercontent.com/asbldream-lab/explosions-youtube/veille-tiktok/launcher"
 version() { grep -m1 "const VERSION" "$1" 2>/dev/null | sed -E "s/.*'([^']+)'.*/\1/"; }
 
 # --- mise à jour automatique (si pas d'Internet, on garde la version actuelle) ---
@@ -19,6 +22,12 @@ if /usr/bin/curl -fsSL --max-time 20 -H 'Cache-Control: no-cache' "$URL?t=$(date
   fi
 fi
 rm -f "$TMP"
+# --- le lanceur se met aussi à jour (pris en compte au lancement suivant) ---
+TMPL="$BASE/launcher.nouveau"
+if /usr/bin/curl -fsSL --max-time 20 "$URLL?t=$(date +%s)" -o "$TMPL" 2>>"$BASE/maj.log" && grep -q "osacompile" "$TMPL" && ! cmp -s "$TMPL" "$0"; then
+  chmod 755 "$TMPL" && mv -f "$TMPL" "$0"
+fi
+rm -f "$TMPL"
 
 # --- compilation (seulement si le script a changé) ---
 if [ ! -d "$MOTEUR" ] || [ "$SRC" -nt "$MOTEUR/Contents/Resources/Scripts/main.scpt" ]; then
@@ -28,6 +37,7 @@ if [ ! -d "$MOTEUR" ] || [ "$SRC" -nt "$MOTEUR/Contents/Resources/Scripts/main.s
     touch "$MOTEUR"
   fi
 fi
+date +%s > "$BASE/lance.txt"
 if [ -d "$MOTEUR" ]; then
   exec /usr/bin/open "$MOTEUR"
 else

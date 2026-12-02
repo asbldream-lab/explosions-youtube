@@ -7,7 +7,7 @@ app.includeStandardAdditions = true;
 const HOME = app.systemAttribute('HOME');
 const DOSSIER = HOME + '/Downloads/Veille TikTok';
 // ---------- VERSION : à changer à chaque modification ----------
-const VERSION = '2.2';
+const VERSION = '2.3';
 // ---------- consignes écrites en haut de chaque fichier, pour le coller tel quel dans une IA ----------
 const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) Réponds court, en français simple, sans intro ni conclusion.';
 const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets evergreen les plus forts ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner.';
@@ -312,6 +312,16 @@ function sujetPrecis(requetes, debut) {
 }
 
 function principal() {
+  // lancé directement (Dock, Spotlight) sans passer par la vraie app ? on relance la vraie app, qui fait la mise à jour
+  try {
+    const base = $.NSHomeDirectory().js + '/Library/Application Support/Veille TikTok';
+    const lire = f => { const ns = $.NSString.stringWithContentsOfFileEncodingError(base + '/' + f, $.NSUTF8StringEncoding, null); return ns && !ns.isNil() ? ns.js.trim() : ''; };
+    const chemin = lire('chemin.txt'); const lance = Number(lire('lance.txt')) || 0;
+    if (chemin && Date.now() / 1000 - lance > 60) {
+      app.doShellScript('(sleep 2; /usr/bin/open ' + JSON.stringify(chemin) + ') > /dev/null 2>&1 &');
+      return;
+    }
+  } catch (e) {}
   app.doShellScript('mkdir -p ' + JSON.stringify(DOSSIER));
   // macOS coupe une fenêtre restée ouverte plus de 2 min (erreur -1712) : on la ferme proprement avant
   let choix = 'Annuler';
