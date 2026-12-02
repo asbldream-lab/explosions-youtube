@@ -1,16 +1,22 @@
 #!/bin/bash
 # Veille TikTok : 1) se met à jour tout seul depuis GitHub, 2) compile le script en vraie app (barre de progression), 3) la lance.
+# Le programme à jour est rangé dans Application Support (toujours modifiable), jamais dans l'app elle-même :
+# macOS peut ouvrir l'app en lecture seule, et la mise à jour ne pouvait alors pas s'enregistrer.
 DIR="$(cd "$(dirname "$0")" && pwd)"
-SRC="$DIR/../Resources/main.js"
+LIVRE="$DIR/../Resources/main.js"
 BASE="$HOME/Library/Application Support/Veille TikTok"
-# le moteur compilé vit dans son propre dossier (évite de relancer une vieille copie restée dans Application Support)
+SRC="$BASE/programme/main.js"
 MOTEUR="$BASE/moteur/Veille TikTok.app"
 URL="https://raw.githubusercontent.com/asbldream-lab/explosions-youtube/veille-tiktok/main.js"
-mkdir -p "$BASE"
+URLL="https://raw.githubusercontent.com/asbldream-lab/explosions-youtube/veille-tiktok/launcher"
+mkdir -p "$BASE/programme" "$BASE/moteur"
 APP="$(cd "$DIR/../.." && pwd)"
 echo "$APP" > "$BASE/chemin.txt"
-URLL="https://raw.githubusercontent.com/asbldream-lab/explosions-youtube/veille-tiktok/launcher"
 version() { grep -m1 "const VERSION" "$1" 2>/dev/null | sed -E "s/.*'([^']+)'.*/\1/"; }
+echo "$(date) : lancement depuis $APP" >> "$BASE/maj.log"
+
+# --- premier lancement : on part du programme livré avec l'app ---
+if [ ! -s "$SRC" ]; then cp "$LIVRE" "$SRC"; fi
 
 # --- mise à jour automatique (si pas d'Internet, on garde la version actuelle) ---
 TMP="$BASE/main.js.nouveau"
@@ -18,32 +24,36 @@ if /usr/bin/curl -fsSL --max-time 20 -H 'Cache-Control: no-cache' "$URL?t=$(date
    && grep -q "function principal" "$TMP" && [ "$(wc -c < "$TMP")" -gt 10000 ]; then
   NOUV="$(version "$TMP")"; ACT="$(version "$SRC")"
   if [ -n "$NOUV" ] && [ "$NOUV" != "$ACT" ]; then
-    cp "$TMP" "$SRC" && echo "$(date) : $ACT -> $NOUV" >> "$BASE/maj.log"
-    /usr/bin/osascript -e "display notification \"Mise à jour installée : v$NOUV (avant v$ACT)\" with title \"Veille TikTok\" sound name \"Glass\"" >/dev/null 2>&1
+    if cp "$TMP" "$SRC" && [ "$(version "$SRC")" = "$NOUV" ]; then
+      echo "$(date) : $ACT -> $NOUV" >> "$BASE/maj.log"
+      /usr/bin/osascript -e "display notification \"Mise à jour installée : v$NOUV (avant v$ACT)\" with title \"Veille TikTok\" sound name \"Glass\"" >/dev/null 2>&1
+    else
+      echo "$(date) : ÉCHEC de la mise à jour $ACT -> $NOUV" >> "$BASE/maj.log"
+    fi
   fi
 fi
 rm -f "$TMP"
-# --- le lanceur se met aussi à jour (pris en compte au lancement suivant) ---
+
+# --- le lanceur se met aussi à jour quand c'est possible (pris en compte au lancement suivant) ---
 TMPL="$BASE/launcher.nouveau"
 if /usr/bin/curl -fsSL --max-time 20 "$URLL?t=$(date +%s)" -o "$TMPL" 2>>"$BASE/maj.log" && grep -q "osacompile" "$TMPL" && ! cmp -s "$TMPL" "$0"; then
-  chmod 755 "$TMPL" && mv -f "$TMPL" "$0"
+  chmod 755 "$TMPL" && mv -f "$TMPL" "$0" 2>/dev/null
 fi
 rm -f "$TMPL"
 
-# --- compilation (seulement si le script a changé) ---
-mkdir -p "$BASE/moteur"
+# --- compilation : si le moteur manque ou n'a pas la même version que le programme ---
 VSRC="$(version "$SRC")"
-# recompile si le moteur manque, si sa version ne correspond pas au script, ou si le script a changé
-if [ ! -d "$MOTEUR" ] || [ "$(cat "$BASE/moteur/version.txt" 2>/dev/null)" != "$VSRC" ] || [ "$SRC" -nt "$MOTEUR/Contents/Resources/Scripts/main.scpt" ]; then
+if [ ! -d "$MOTEUR" ] || [ "$(cat "$BASE/moteur/version.txt" 2>/dev/null)" != "$VSRC" ]; then
   # une ancienne version encore ouverte reprendrait la main : on la ferme avant
   /usr/bin/pkill -f "Application Support/Veille TikTok/.*Veille TikTok.app/Contents/MacOS/" 2>/dev/null && sleep 1
-  rm -rf "$BASE/Veille TikTok.app"
-  rm -rf "$MOTEUR"
+  rm -rf "$BASE/Veille TikTok.app" "$MOTEUR"
   if /usr/bin/osacompile -l JavaScript -o "$MOTEUR" "$SRC" 2>>"$BASE/compile.log"; then
     cp "$DIR/../Resources/AppIcon.icns" "$MOTEUR/Contents/Resources/applet.icns" 2>/dev/null
     touch "$MOTEUR"
     echo "$VSRC" > "$BASE/moteur/version.txt"
     echo "$(date) : moteur compilé v$VSRC" >> "$BASE/maj.log"
+  else
+    echo "$(date) : ÉCHEC compilation v$VSRC (voir compile.log)" >> "$BASE/maj.log"
   fi
 fi
 date +%s > "$BASE/lance.txt"
