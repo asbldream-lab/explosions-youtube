@@ -7,7 +7,7 @@ app.includeStandardAdditions = true;
 const HOME = app.systemAttribute('HOME');
 const DOSSIER = HOME + '/Downloads/Veille TikTok';
 // ---------- VERSION : à changer à chaque modification ----------
-const VERSION = '3.5';
+const VERSION = '3.6';
 // ---------- consignes écrites en haut de chaque fichier, pour le coller tel quel dans une IA ----------
 const REGLES_COMMUNES = 'Je suis Abdel, je fais des vidéos TikTok satiriques d\'actu (EN2SPI) pour un public français de 18-34 ans, avec beaucoup de personnes immigrées, issues de l\'immigration ou racisées (Afrique, Maghreb, musulmans, diaspora). Ton satirique, entre journalisme et stand-up. Ce qui marche chez AJ+ français : les scandales concrets en France, le racisme vécu, les doubles standards, la fierté, l\'Afrique dont personne ne parle. Ce qui marche moins : l\'international lointain, le climat, les sujets abstraits. RÈGLES : 1) Sur TikTok, l\'actu doit dater de 2 jours maximum (champ age_jours) ; l\'evergreen (vie quotidienne des racisés, éducation africaine ou maghrébine, témoignages) peut être plus ancien. 2) Une vidéo à 100K vues ou 5 000 likes et plus (champ forte) est un signal fort. 3) Les commentaires les plus likés disent ce que pense le public : sers-t\'en pour trouver l\'angle. 4) Ce fichier sert à repérer des sujets, jamais de source : tout fait doit être vérifié dans un grand média ou une source officielle avec le lien complet (pas de Wikipédia, blogs ou réseaux sociaux). 5) PRIORITÉ D\'ABDEL : les sujets sur les familles immigrées (africaines, maghrébines, comoriennes…) : les clichés, l\'éducation, le mariage, la pression des parents, les privilèges et les injustices entre filles et garçons, entre l\'aîné(e) et le petit dernier. Les vidéos marquées theme = famille en parlent : traite-les à part. 6) Ne propose JAMAIS un sujet qu\'AJ+ français a déjà traité : les vidéos du champ deja_traite_par_aj sont exclues exprès, et celles d\'AJ+ servent seulement à comprendre ce qui marche. 7) Si le fichier contient le champ reseau_aj (ce qui cartonne en ce moment chez AJ+ espagnol, AJ+ en anglais, AJ+ en arabe, Al Jazeera en arabe et Al Jazeera English ; traduis leurs textes), ajoute une section « VU AILLEURS DANS LE RÉSEAU » : les 3 sujets récents qui y ont cartonné (champ tops_recents, fois_la_normale), qu\'AJ+ français n\'a pas encore faits et qui peuvent parler au public français, chacun avec « Potentiel AJ+ français : fort / moyen / faible ». 8) Réponds court, en français simple, sans intro ni conclusion.';
 const CONSIGNES_VEILLE = REGLES_COMMUNES + ' TA MISSION : analyse ce fichier de veille et donne-moi (a) les 5 sujets d\'actu les plus chauds (moins de 2 jours) avec le chiffre qui le prouve et les 2-3 commentaires les plus likés ; (b) les 3 sujets FAMILLE les plus forts (clichés, éducation, injustices filles/garçons ou aîné/petit dernier, mariage), avec les commentaires où les gens racontent leur propre vie ; (b bis) les 2 autres sujets evergreen les plus forts ; (a bis) les PÉPITES (champ pepites) : des vidéos de moins d\'une semaine avec peu de likes mais énormément de commentaires, donc un débat qui démarre et un succès possible dans les jours qui viennent ; pour chacune : de quoi les gens se disputent, les deux camps avec leurs commentaires les plus likés, et si le sujet peut exploser ; (c) pour AJ+ français : les vidéos qui ont cartonné et celles qui ont fait un flop cette semaine, et la leçon à en tirer ; (d) pour chaque sujet, un angle qui n\'a pas encore été traité et 3 titres en majuscules ; (e) ce qu\'il faudrait vérifier avant de tourner. BRANCHE AJ+ FRANÇAIS (obligatoire) : le champ analyse_ajplus résume les dernières vidéos du compte TikTok d\'AJ+ français (vues ou likes habituels, celles qui ont cartonné, celles qui ont fait un flop). Commence ta réponse par 3 lignes : ce qui marche en ce moment sur AJ+ français, ce qui ne marche pas, et la leçon. Puis, pour CHAQUE sujet que tu proposes, ajoute une ligne « Potentiel AJ+ français : fort / moyen / faible » avec une phrase qui le justifie en le comparant à une vidéo précise d\'AJ+ (un top ou un flop).';
@@ -88,6 +88,17 @@ function js(code) {
 }
 // coupe le son de toutes les vidéos de la page, en continu (rien ne sort des haut-parleurs)
 const JS_MUET = `(function(){const m=()=>document.querySelectorAll('video,audio').forEach(v=>{v.muted=true;v.volume=0;});m();if(!window.__muet){window.__muet=setInterval(m,250);}return 'muet';})()`;
+// ---------- blocage TikTok (« Access Denied ») : on s'arrête tout de suite au lieu d'insister ----------
+function verifierBlocage() {
+  let t = '';
+  try { t = js("document.title + ' ' + (document.body ? document.body.innerText.slice(0, 300) : '')") || ''; } catch (e) {}
+  if (/Access Denied|errors\.edgesuite|You don't have permission/i.test(t)) {
+    ecrire(DOSSIER + '/bloque.txt', String(Date.now()));
+    log('BLOQUÉ par TikTok (Access Denied) : arrêt immédiat');
+    throw new Error('BLOQUE_TIKTOK');
+  }
+}
+
 function ouvrir(url, attente) {
   onglet().url = url;
   pause(2, 3);
@@ -96,6 +107,7 @@ function ouvrir(url, attente) {
     if (js('document.readyState') === 'complete') break;
     delay(1);
   }
+  verifierBlocage();
   js(JS_MUET);
   bandeau();
   pause(attente || 3, (attente || 3) + 2);
@@ -108,6 +120,7 @@ function ouvrirVite(url, sel, max) {
   onglet().url = url;
   delay(1);
   for (let i = 0; i < 20; i++) { if (js('document.readyState') === 'complete') break; delay(0.5); }
+  verifierBlocage();
   js(JS_MUET);
   const ok = attendre(sel, max || 10);
   js(JS_MUET); bandeau();
@@ -666,6 +679,19 @@ function principal() {
     if (r && r.length) choix = NOMS[MODES.indexOf(r[0])] || 'Annuler';
   } catch (e) { choix = 'Annuler'; }
   if (choix === 'Annuler') return;
+  // garde-fous : TikTok bloque si on revient trop souvent
+  const lireNombre = f => { try { const ns = $.NSString.stringWithContentsOfFileEncodingError(DOSSIER + '/' + f, $.NSUTF8StringEncoding, null); return ns && !ns.isNil() ? Number(ns.js.trim()) || 0 : 0; } catch (e) { return 0; } };
+  const hBloque = (Date.now() - lireNombre('bloque.txt')) / 3600000;
+  const minDerniere = (Date.now() - lireNombre('derniere-veille.txt')) / 60000;
+  let alerte = '';
+  if (hBloque < 24) alerte = 'TikTok a bloqué le robot il y a ' + Math.round(hBloque) + ' h (« Access Denied »).\nMieux vaut attendre encore ' + Math.ceil(24 - hBloque) + ' h, sinon le blocage risque de durer plus longtemps.';
+  else if (minDerniere < 60) alerte = 'La dernière veille date d\'il y a ' + Math.round(minDerniere) + ' min.\nAttends au moins 1 h entre deux veilles, sinon TikTok bloque le robot.';
+  if (alerte) {
+    try {
+      const r = app.displayDialog(alerte, { buttons: ['Lancer quand même', 'Annuler'], defaultButton: 'Annuler', cancelButton: 'Annuler', withTitle: TITRE, withIcon: 'caution', givingUpAfter: 100 });
+      if (r.buttonReturned !== 'Lancer quand même' || r.gaveUp) return;
+    } catch (e) { return; }
+  }
   let requetesSujet = [];
   if (choix === 'Sujet précis') {
     let defaut = '';
@@ -700,6 +726,7 @@ function principal() {
     return;
   }
   const debut = new Date();
+  ecrire(DOSSIER + '/derniere-veille.txt', String(Date.now()));
   PROG.debut = Date.now();
   log('=== ' + TITRE + ' === ' + choix);
   if (choix === 'Sujet précis') { sujetPrecis(requetesSujet, debut); return; }
@@ -775,4 +802,12 @@ function principal() {
   finir(resume, fichier, 'VEILLE TERMINÉE');
 }
 // macOS appelle run() tout seul (une seule fois)
-function run() { principal(); }
+function run() {
+  try { principal(); }
+  catch (e) {
+    if (String(e && e.message).indexOf('BLOQUE_TIKTOK') < 0) throw e;
+    try { safari.windows.byId(fenetreId).close(); } catch (e2) {}
+    app.activate();
+    app.displayDialog('⛔ TikTok bloque le robot (« Access Denied »).\n\nJe me suis arrêté tout de suite pour ne pas aggraver le blocage.\n\nCe qu\'il faut faire : ne relance pas de veille pendant 24 h. En général, le blocage se lève tout seul.', { buttons: ['OK'], withTitle: TITRE, withIcon: 'stop' });
+  }
+}
